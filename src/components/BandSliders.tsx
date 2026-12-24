@@ -20,7 +20,6 @@ export const BandSliders: React.FC<BandSlidersProps> = ({
   onToggleBand,
 }) => {
   const handleWheel = (band: EqBand, e: React.WheelEvent) => {
-    e.preventDefault();
     const step = e.shiftKey ? 0.1 : 0.5;
     const delta = e.deltaY < 0 ? step : -step;
     const next = Math.round(clamp(band.gain + delta, MIN_GAIN, MAX_GAIN) * 10) / 10;

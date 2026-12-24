@@ -10,16 +10,21 @@ export interface GenerateApoOptions {
   bands: EqBand[];
 }
 
+function sanitizeSingleLine(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
 /**
  * Generates a clean, safe, zero-hijack Equalizer APO configuration file (`eqzer.txt`).
  * When disabled, writes a pure comment bypass so Windows audio stays 100% untouched.
  */
 export function generateApoConfig(options: GenerateApoOptions): string {
+  const safePresetName = sanitizeSingleLine(options.presetName ?? 'Custom') || 'Custom';
   const lines: string[] = [
     '# ============================================================',
     '# EQzer — Windows 11 Zero-Hijack Equalizer Configuration',
     '# Managed automatically. Safe to bypass or remove at any time.',
-    `# Preset: ${options.presetName ?? 'Custom'}`,
+    `# Preset: ${safePresetName}`,
     `# State: ${options.enabled ? 'ACTIVE' : 'BYPASSED (OFF)'}`,
     '# ============================================================',
     '',
@@ -30,7 +35,7 @@ export function generateApoConfig(options: GenerateApoOptions): string {
     return lines.join('\n') + '\n';
   }
 
-  const selector = options.deviceSelector?.trim();
+  const selector = options.deviceSelector ? sanitizeSingleLine(options.deviceSelector) : '';
   if (selector && selector.toLowerCase() !== 'all') {
     lines.push(`Device: ${selector}`);
   } else {

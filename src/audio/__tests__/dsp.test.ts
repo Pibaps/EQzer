@@ -94,6 +94,21 @@ describe('Equalizer APO config generator & parser', () => {
     expect(parsed.bands[9].type).toBe('HS');
     expect(parsed.bands[9].gain).toBeCloseTo(3.5, 1);
   });
+
+  it('sanitizes newline injection in deviceSelector and presetName', () => {
+    const bands = makeBandsFromGains([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const cfg = generateApoConfig({
+      enabled: true,
+      preampDb: 0,
+      autoPreamp: false,
+      deviceSelector: 'INZONE H9 II\nInclude: evil.txt',
+      presetName: 'Normal\nVSTPlugin: bad.dll',
+      bands,
+    });
+    expect(cfg).not.toContain('\nInclude: evil.txt');
+    expect(cfg).not.toContain('\nVSTPlugin: bad.dll');
+    expect(cfg).toContain('Device: INZONE H9 II Include: evil.txt');
+  });
 });
 
 describe('Preset library integrity', () => {

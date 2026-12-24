@@ -37,10 +37,31 @@ interface PersistedState {
   bands: EqBand[];
 }
 
+function isValidBand(b: unknown): b is EqBand {
+  if (!b || typeof b !== 'object') return false;
+  const band = b as Record<string, unknown>;
+  return (
+    typeof band.id === 'string' &&
+    typeof band.freq === 'number' &&
+    Number.isFinite(band.freq) &&
+    typeof band.gain === 'number' &&
+    Number.isFinite(band.gain) &&
+    typeof band.q === 'number' &&
+    Number.isFinite(band.q) &&
+    (band.type === 'PK' || band.type === 'LS' || band.type === 'HS') &&
+    typeof band.enabled === 'boolean'
+  );
+}
+
 function loadState(): Partial<PersistedState> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Partial<PersistedState>) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    if (parsed.bands && (!Array.isArray(parsed.bands) || !parsed.bands.every(isValidBand))) {
+      delete parsed.bands;
+    }
+    return parsed;
   } catch {
     return {};
   }

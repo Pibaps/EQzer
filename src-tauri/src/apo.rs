@@ -26,12 +26,14 @@ pub struct ActionResult {
 pub fn apo_config_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(program_files) = std::env::var("ProgramFiles") {
-            let candidate = PathBuf::from(program_files)
-                .join("EqualizerAPO")
-                .join("config");
-            if candidate.exists() {
-                return candidate;
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(program_files) = std::env::var(env_key) {
+                let candidate = PathBuf::from(program_files)
+                    .join("EqualizerAPO")
+                    .join("config");
+                if candidate.exists() {
+                    return candidate;
+                }
             }
         }
         PathBuf::from(r"C:\Program Files\EqualizerAPO\config")

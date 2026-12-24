@@ -211,6 +211,11 @@ export class AuditionEngine {
     bands.forEach((band, i) => {
       const f = this.filters[i];
       if (!f) return;
+      const expectedType: BiquadFilterType =
+        band.type === 'LS' ? 'lowshelf' : band.type === 'HS' ? 'highshelf' : 'peaking';
+      if (f.type !== expectedType) {
+        f.type = expectedType;
+      }
       f.frequency.setTargetAtTime(band.freq, this.ctx!.currentTime, 0.02);
       f.gain.setTargetAtTime(enabled && band.enabled ? band.gain : 0, this.ctx!.currentTime, 0.02);
       f.Q.setTargetAtTime(band.q, this.ctx!.currentTime, 0.02);

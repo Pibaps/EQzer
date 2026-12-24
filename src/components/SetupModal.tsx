@@ -36,9 +36,13 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   if (!isOpen) return null;
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(apoConfigText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(apoConfigText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setActionMsg('Clipboard blocked — use Export .txt instead.');
+    }
   };
 
   const handleDownload = () => {
