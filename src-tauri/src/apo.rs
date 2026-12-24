@@ -118,7 +118,8 @@ pub fn get_status() -> ApoStatus {
     }
 }
 
-/// Atomically writes `eqzer.txt` so Equalizer APO hot-reloads immediately with zero audio pop.
+/// Writes `eqzer.txt` directly so Equalizer APO's Windows file watcher (`ReadDirectoryChangesW`)
+/// hot-reloads immediately with zero delay.
 pub fn write_eqzer_config(content: &str) -> ActionResult {
     let dir = apo_config_dir();
     if !dir.exists() {
@@ -129,33 +130,46 @@ pub fn write_eqzer_config(content: &str) -> ActionResult {
     }
 
     let target = eqzer_config_path();
-    let tmp = dir.join("eqzer.txt.tmp");
-
-    if let Err(err) = fs::write(&tmp, content) {
-        return ActionResult {
+    match fs::write(&target, content) {
+        Ok(_) => ActionResult {
+            ok: true,
+            message: "Synced eqzer.txt".to_string(),
+        },
+        Err(err) => ActionResult {
             ok: false,
-            message: format!("Failed to write temporary config: {err}"),
-        };
-    }
-
-    if let Err(err) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
-        // Fallback direct write on Windows if rename fails across locks
-        if let Err(err2) = fs::write(&target, content) {
-            return ActionResult {
-                ok: false,
-                message: format!("Failed to update eqzer.txt: {err} / {err2}"),
-            };
-        }
-    }
-
-    ActionResult {
-        ok: true,
-        message: "Synced eqzer.txt".to_string(),
+            message: format!("Cannot write eqzer.txt (check permissions): {err}"),
+        },
     }
 }
 
-/// Safely adds `Include: eqzer.txt` to `config.txt` after creating a one-time backup.
+/// Comments out Equalizer APO's stock demo lines (`Preamp: -6 dB`, `Include: example.txt`,
+/// stock `GraphicEQ:`) so they don't stack on top of EQzer.
+fn sanitize_stock_config_lines(content: &str) -> String {
+    let is_stock_default = content.lines().any(|l| {
+        let t = l.trim();
+        t.eq_ignore_ascii_case("Include: example.txt")
+    });
+
+    if !is_stock_default {
+        return content.to_string();
+    }
+
+    let mut out = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.eq_ignore_ascii_case("Preamp: -6 dB")
+            || trimmed.eq_ignore_ascii_case("Include: example.txt")
+            || trimmed.starts_with("GraphicEQ:")
+        {
+            out.push(format!("# [EQzer] {line}"));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    out.join("\n") + "\n"
+}
+
+/// Safely connects EQzer to Equalizer APO's `config.txt` after creating a one-time backup.
 pub fn install_include() -> ActionResult {
     let cfg_path = main_config_path();
     let backup_path = apo_config_dir().join(BACKUP_FILE);
@@ -178,9 +192,14 @@ pub fn install_include() -> ActionResult {
     };
 
     if has_eqzer_include(&content) {
+        // Even if already included, make sure stock demo lines aren't still lowering volume by -6 dB
+        let cleaned = sanitize_stock_config_lines(&content);
+        if cleaned != content {
+            let _ = fs::write(&cfg_path, cleaned);
+        }
         return ActionResult {
             ok: true,
-            message: "EQzer is already connected safely.".to_string(),
+            message: "EQzer is connected safely.".to_string(),
         };
     }
 
@@ -188,7 +207,7 @@ pub fn install_include() -> ActionResult {
         let _ = fs::write(&backup_path, &content);
     }
 
-    let mut updated = content;
+    let mut updated = sanitize_stock_config_lines(&content);
     if !updated.ends_with('\n') && !updated.is_empty() {
         updated.push('\n');
     }
@@ -199,18 +218,32 @@ pub fn install_include() -> ActionResult {
     match fs::write(&cfg_path, updated) {
         Ok(_) => ActionResult {
             ok: true,
-            message: format!("Connected! Backup saved to {BACKUP_FILE}."),
+            message: format!("Connected! Original config backed up to {BACKUP_FILE}."),
         },
         Err(err) => ActionResult {
             ok: false,
-            message: format!("Permission error updating config.txt (run as Admin once if needed): {err}"),
+            message: format!("Permission error updating config.txt (run EQzer as Admin once): {err}"),
         },
     }
 }
 
-/// Cleanly removes EQzer's Include line from `config.txt`.
+/// Cleanly removes EQzer's Include line from `config.txt` (restoring backup if present).
 pub fn remove_include() -> ActionResult {
     let cfg_path = main_config_path();
+    let backup_path = apo_config_dir().join(BACKUP_FILE);
+
+    if backup_path.exists() {
+        if let Ok(backup) = fs::read_to_string(&backup_path) {
+            if fs::write(&cfg_path, backup).is_ok() {
+                let _ = fs::remove_file(&backup_path);
+                return ActionResult {
+                    ok: true,
+                    message: "EQzer unhooked and original config.txt restored.".to_string(),
+                };
+            }
+        }
+    }
+
     if !cfg_path.exists() {
         return ActionResult {
             ok: false,

@@ -85,6 +85,9 @@ describe('Equalizer APO config generator & parser', () => {
       bands,
     });
 
+    expect(cfg).toContain('Filter 1: ON LSC Fc 31.5 Hz Gain 3.0 dB Q 0.71');
+    expect(cfg).toContain('Filter 10: ON HSC Fc 16000 Hz Gain 3.5 dB Q 0.71');
+
     const parsed = parseApoConfig(cfg);
     expect(parsed.deviceSelector).toBe('INZONE H9 II');
     expect(parsed.preampDb).toBeCloseTo(-4, 1);

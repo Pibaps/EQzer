@@ -51,7 +51,9 @@ export function generateApoConfig(options: GenerateApoOptions): string {
 
   options.bands.forEach((band, index) => {
     const state = band.enabled && Math.abs(band.gain) >= 0.05 ? 'ON' : 'OFF';
-    const typeCode = band.type; // PK, LS, HS
+    // Equalizer APO requires LSC/HSC (not LS/HS) when a Q factor is specified;
+    // otherwise Equalizer APO silently ignores the filter line.
+    const typeCode = band.type === 'LS' ? 'LSC' : band.type === 'HS' ? 'HSC' : 'PK';
     const freqStr = Number.isInteger(band.freq) ? `${band.freq}` : band.freq.toFixed(1);
     const gainStr = band.gain.toFixed(1);
     const qStr = band.q.toFixed(2);

@@ -18,7 +18,7 @@ import { BUILT_IN_PRESETS, DEFAULT_PRESET_ID } from './data/presets';
 import { computeAutoPreampDb, formatDb } from './audio/dsp';
 import { generateApoConfig, parseApoConfig } from './audio/apoConfig';
 import { AuditionEngine } from './audio/auditionEngine';
-import { applyApoConfig, getApoStatus } from './bridge/tauriBridge';
+import { applyApoConfig, getApoStatus, installApoInclude } from './bridge/tauriBridge';
 import { EqGraph } from './components/EqGraph';
 import { BandSliders } from './components/BandSliders';
 import { PresetLibrary } from './components/PresetLibrary';
@@ -80,7 +80,7 @@ export default function App() {
     saved.activePresetId ?? initialPreset.id
   );
   const [selectedDeviceSelector, setSelectedDeviceSelector] = useState<string>(
-    saved.selectedDeviceSelector ?? 'INZONE H9 II'
+    saved.selectedDeviceSelector ?? 'all'
   );
   const [customPresets, setCustomPresets] = useState<EqPreset[]>(saved.customPresets ?? []);
   const [favorites, setFavorites] = useState<string[]>(
@@ -98,6 +98,7 @@ export default function App() {
 
   const [selectedBandId, setSelectedBandId] = useState<string | null>(null);
   const [apoStatus, setApoStatus] = useState<ApoStatus | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
@@ -152,14 +153,47 @@ export default function App() {
     window.setTimeout(() => setSyncToast((curr) => (curr === msg ? null : curr)), 2200);
   }, []);
 
-  // Load APO status on mount
+  const latestSyncRef = useRef({
+    apoConfigText,
+    masterEnabled,
+    presetName: activePreset?.name ?? 'Custom',
+  });
+  latestSyncRef.current = {
+    apoConfigText,
+    masterEnabled,
+    presetName: activePreset?.name ?? 'Custom',
+  };
+
+  // Load APO status, auto-connect safely if Equalizer APO is installed, and immediately sync eqzer.txt
   const refreshApoStatus = useCallback(() => {
-    void getApoStatus().then(setApoStatus);
+    void getApoStatus().then(async (status) => {
+      const { apoConfigText: cfg, masterEnabled: en, presetName } = latestSyncRef.current;
+      if (status.installed && !status.hooked) {
+        const hookRes = await installApoInclude();
+        if (hookRes.ok) {
+          const updated = await getApoStatus();
+          setApoStatus(updated);
+          const syncRes = await applyApoConfig(cfg, en, presetName);
+          setSyncError(syncRes.ok ? null : syncRes.message);
+          return;
+        } else {
+          setSyncError(hookRes.message);
+        }
+      }
+      setApoStatus(status);
+      if (status.installed && status.hooked) {
+        const syncRes = await applyApoConfig(cfg, en, presetName);
+        setSyncError(syncRes.ok ? null : syncRes.message);
+      }
+    });
   }, []);
 
   useEffect(() => {
     refreshApoStatus();
+    const onFocus = () => refreshApoStatus();
+    window.addEventListener('focus', onFocus);
     return () => {
+      window.removeEventListener('focus', onFocus);
       auditionRef.current?.dispose();
     };
   }, [refreshApoStatus]);
@@ -194,7 +228,16 @@ export default function App() {
 
   // Sync to Equalizer APO (via Tauri backend on Windows 11)
   useEffect(() => {
-    void applyApoConfig(apoConfigText, masterEnabled, activePreset?.name ?? 'Custom');
+    let cancelled = false;
+    void applyApoConfig(apoConfigText, masterEnabled, activePreset?.name ?? 'Custom').then(
+      (res) => {
+        if (cancelled) return;
+        setSyncError(res.ok ? null : res.message);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [apoConfigText, masterEnabled, activePreset?.name]);
 
   // Sync live audition audio engine
@@ -205,9 +248,6 @@ export default function App() {
   const handleSelectPreset = (preset: EqPreset) => {
     setActivePresetId(preset.id);
     setCurrentBands(() => preset.bands.map((b) => ({ ...b })));
-    if (preset.recommendedDevice) {
-      setSelectedDeviceSelector(preset.recommendedDevice);
-    }
     showToast(`Applied "${preset.name}"`);
   };
 
@@ -500,12 +540,24 @@ export default function App() {
                 </p>
               </div>
 
-              {syncToast && (
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/20 px-3 py-1 text-xs font-medium text-indigo-100 ring-1 ring-indigo-400/30">
-                  <Check className="h-3.5 w-3.5 text-cyan-300" />
-                  {syncToast}
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                {syncError && (
+                  <button
+                    type="button"
+                    onClick={() => setSetupOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-medium text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30"
+                    title={syncError}
+                  >
+                    Sync warning — click Setup
+                  </button>
+                )}
+                {syncToast && (
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/20 px-3 py-1 text-xs font-medium text-indigo-100 ring-1 ring-indigo-400/30">
+                    <Check className="h-3.5 w-3.5 text-cyan-300" />
+                    {syncToast}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Interactive SVG Response Curve */}
