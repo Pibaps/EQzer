@@ -74,6 +74,16 @@ export async function installApoEngine(): Promise<{ ok: boolean; message: string
   return invokeTauri<{ ok: boolean; message: string }>('install_apo_engine');
 }
 
+export async function openApoConfigurator(): Promise<{ ok: boolean; message: string }> {
+  if (!isTauriEnv()) {
+    return {
+      ok: false,
+      message: 'Disponible dans l’installeur Windows 11 EQzer (.exe).',
+    };
+  }
+  return invokeTauri<{ ok: boolean; message: string }>('open_apo_configurator');
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (isTauriEnv()) {
     try {

@@ -9,7 +9,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { ApoStatus } from '../types/eq';
-import { installApoEngine, installApoInclude, removeApoInclude } from '../bridge/tauriBridge';
+import {
+  installApoEngine,
+  installApoInclude,
+  openApoConfigurator,
+  removeApoInclude,
+} from '../bridge/tauriBridge';
 
 interface SetupModalProps {
   isOpen: boolean;
@@ -69,11 +74,16 @@ export const SetupModal: React.FC<SetupModalProps> = ({
 
   const handleOneClickInstall = async () => {
     setInstalling(true);
-    setActionMsg('Installation du moteur audio Windows en cours...');
+    setActionMsg('Lancement du moteur audio embarqué...');
     const res = await installApoEngine();
     setActionMsg(res.message);
     setInstalling(false);
     onRefreshStatus();
+  };
+
+  const handleOpenConfigurator = async () => {
+    const res = await openApoConfigurator();
+    setActionMsg(res.message);
   };
 
   return (
@@ -126,23 +136,32 @@ export const SetupModal: React.FC<SetupModalProps> = ({
             </div>
 
             {apoStatus?.installed ? (
-              apoStatus.hooked ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleUnhook}
-                  className="rounded-lg border border-rose-400/30 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25"
+                  onClick={() => void handleOpenConfigurator()}
+                  className="rounded-lg bg-white/[0.08] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/[0.15]"
                 >
-                  Unhook Safely
+                  Select Devices
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleHook}
-                  className="rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-400/40 transition hover:bg-emerald-500/30"
-                >
-                  Connect EQzer Safely
-                </button>
-              )
+                {apoStatus.hooked ? (
+                  <button
+                    type="button"
+                    onClick={handleUnhook}
+                    className="rounded-lg border border-rose-400/30 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25"
+                  >
+                    Unhook Safely
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleHook}
+                    className="rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-400/40 transition hover:bg-emerald-500/30"
+                  >
+                    Connect EQzer Safely
+                  </button>
+                )}
+              </div>
             ) : (
               <button
                 type="button"
@@ -151,7 +170,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
-                {installing ? 'Installing...' : 'Install Audio Engine (1 Click)'}
+                {installing ? 'Launching...' : 'Install Bundled Audio Engine'}
               </button>
             )}
           </div>

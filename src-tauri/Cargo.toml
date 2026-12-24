@@ -1,6 +1,6 @@
 [package]
 name = "eqzer"
-version = "1.0.0"
+version = "1.1.0"
 description = "EQzer — Premium zero-hijack equalizer for Windows 11"
 authors = ["EQzer Contributors"]
 edition = "2021"

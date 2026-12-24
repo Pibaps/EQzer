@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build EQzer Windows 11 Installer (.exe)
+    name: Build EQzer Windows 11 All-in-One Installer (.exe)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,19 +22,30 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
+      - name: Bundle native Windows audio engine (Equalizer APO)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri/resources" | Out-Null
+          $out = "src-tauri/resources/EqualizerAPO-Setup.exe"
+          curl.exe -L --fail --retry 3 -A "Mozilla/5.0" "https://sourceforge.net/projects/equalizerapo/files/latest/download" -o $out
+          $size = (Get-Item $out).Length
+          Write-Host "Bundled EqualizerAPO-Setup.exe size: $size bytes"
+          if ($size -lt 1000000) {
+            throw "Downloaded EqualizerAPO-Setup.exe is unexpectedly small ($size bytes)"
+          }
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: 'EQzer v__VERSION__ (Windows 11)'
+          releaseName: 'EQzer v__VERSION__ (Windows 11 All-in-One)'
           releaseBody: |
-            ## EQzer — Windows 11 All-in-One Installer (.exe)
+            ## EQzer v__VERSION__ — Windows 11 All-in-One Installer (.exe)
 
-            Téléchargez **`EQzer_1.0.0_x64-setup.exe`** ci-dessous, lancez-le, c'est prêt.
-            - **Zéro-hijack** : aucun périphérique virtuel, votre son Windows reste 100% intact.
+            Téléchargez **`EQzer___VERSION___x64-setup.exe`** ci-dessous : **tout est inclus dedans**.
+            - **Moteur audio natif Windows 11 embarqué** (zéro site externe, zéro `winget`).
+            - **Zéro-hijack** : aucun périphérique virtuel, votre son Windows reste 100 % intact.
             - **32 presets inclus** dont **8 profils Sony INZONE H9 II**.
-            - **Installation du moteur audio en 1 clic** intégrée directement dans l'application.
+            - **Bouton Select Devices** intégré pour cocher/décocher vos casques et haut-parleurs en 1 clic.
           releaseDraft: false
           prerelease: false
-          overwrite: true

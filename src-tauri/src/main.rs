@@ -30,8 +30,14 @@ fn remove_apo_include() -> ActionResult {
 }
 
 #[tauri::command]
-fn install_apo_engine() -> ActionResult {
-    apo::install_engine_via_winget()
+fn install_apo_engine(app: tauri::AppHandle) -> ActionResult {
+    let res_dir = app.path().resource_dir().ok();
+    apo::launch_bundled_installer(res_dir)
+}
+
+#[tauri::command]
+fn open_apo_configurator() -> ActionResult {
+    apo::open_configurator()
 }
 
 #[tauri::command]
@@ -92,6 +98,7 @@ fn main() {
             install_apo_include,
             remove_apo_include,
             install_apo_engine,
+            open_apo_configurator,
             open_url
         ])
         .run(tauri::generate_context!())

@@ -249,49 +249,78 @@ pub fn remove_include() -> ActionResult {
     }
 }
 
-/// Installs the native Windows Equalizer APO audio engine in 1 click via winget.
-pub fn install_engine_via_winget() -> ActionResult {
+/// Launches the bundled Equalizer APO installer packaged inside EQzer's resources.
+pub fn launch_bundled_installer(resource_dir: Option<PathBuf>) -> ActionResult {
     #[cfg(target_os = "windows")]
     {
-        use std::process::Command;
-        let output = Command::new("winget")
-            .args([
-                "install",
-                "-e",
-                "--id",
-                "EqualizerAPO.EqualizerAPO",
-                "--silent",
-                "--accept-package-agreements",
-                "--accept-source-agreements",
-            ])
-            .output();
+        if let Some(dir) = resource_dir {
+            let candidates = [
+                dir.join("resources").join("EqualizerAPO-Setup.exe"),
+                dir.join("EqualizerAPO-Setup.exe"),
+            ];
+            for path in candidates {
+                if path.exists() {
+                    return match open::that(&path) {
+                        Ok(_) => ActionResult {
+                            ok: true,
+                            message: "Installeur du moteur audio lancé ! Coche ton casque dans Configurator, redémarre une fois, puis clique sur Connect EQzer Safely.".to_string(),
+                        },
+                        Err(err) => ActionResult {
+                            ok: false,
+                            message: format!("Impossible de lancer l'installeur embarqué : {err}"),
+                        },
+                    };
+                }
+            }
+        }
+        ActionResult {
+            ok: false,
+            message: "Installeur embarqué introuvable dans cette build. Utilise EQzer_1.1.0_x64-setup.exe.".to_string(),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = resource_dir;
+        ActionResult {
+            ok: false,
+            message: "Disponible uniquement dans l'application Windows 11 EQzer.exe.".to_string(),
+        }
+    }
+}
 
-        match output {
-            Ok(out) if out.status.success() => {
-                let _ = install_include();
-                ActionResult {
-                    ok: true,
-                    message: "Moteur audio installé et connecté ! Redémarre ton PC une fois si c'est la première installation.".to_string(),
+/// Opens Equalizer APO's Device Configurator so the user can check/uncheck headphones or speakers.
+pub fn open_configurator() -> ActionResult {
+    #[cfg(target_os = "windows")]
+    {
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(program_files) = std::env::var(env_key) {
+                let exe = PathBuf::from(program_files)
+                    .join("EqualizerAPO")
+                    .join("Configurator.exe");
+                if exe.exists() {
+                    return match open::that(&exe) {
+                        Ok(_) => ActionResult {
+                            ok: true,
+                            message: "Configurator ouvert — coche ton casque (ex. INZONE H9 II) puis redémarre une fois.".to_string(),
+                        },
+                        Err(err) => ActionResult {
+                            ok: false,
+                            message: format!("Impossible d'ouvrir Configurator : {err}"),
+                        },
+                    };
                 }
             }
-            Ok(out) => {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                ActionResult {
-                    ok: false,
-                    message: format!("Installation winget interrompue ({stderr})."),
-                }
-            }
-            Err(err) => ActionResult {
-                ok: false,
-                message: format!("winget introuvable : {err}"),
-            },
+        }
+        ActionResult {
+            ok: false,
+            message: "Moteur audio non détecté — installe-le d'abord en 1 clic ci-dessus.".to_string(),
         }
     }
     #[cfg(not(target_os = "windows"))]
     {
         ActionResult {
             ok: false,
-            message: "Disponible uniquement dans l'application Windows 11 EQzer.exe.".to_string(),
+            message: "Disponible uniquement sous Windows 11.".to_string(),
         }
     }
 }
