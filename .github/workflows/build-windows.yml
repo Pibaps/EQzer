@@ -27,7 +27,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "src-tauri/resources" | Out-Null
           $out = "src-tauri/resources/EqualizerAPO-Setup.exe"
-          curl.exe -L --fail --retry 3 -A "Mozilla/5.0" "https://sourceforge.net/projects/equalizerapo/files/latest/download" -o $out
+          curl.exe -L --fail --retry 3 -A "Wget/1.21" "https://sourceforge.net/projects/equalizerapo/files/latest/download" -o $out
           $size = (Get-Item $out).Length
           Write-Host "Bundled EqualizerAPO-Setup.exe size: $size bytes"
           if ($size -lt 1000000) {
