@@ -1,0 +1,114 @@
+import { describe, it, expect } from 'vitest';
+import {
+  computeAutoPreampDb,
+  computeBiquadCoeffs,
+  compositeResponseDb,
+  formatDb,
+  formatFreq,
+  freqToX,
+  xToFreq,
+  gainToY,
+  yToGain,
+} from '../dsp';
+import { generateApoConfig, parseApoConfig } from '../apoConfig';
+import { makeBandsFromGains } from '../../types/eq';
+import { BUILT_IN_PRESETS } from '../../data/presets';
+
+describe('RBJ Biquad DSP math', () => {
+  it('returns unity response when gain is 0 dB', () => {
+    const coeffs = computeBiquadCoeffs('PK', 1000, 0, 1.41);
+    expect(coeffs.b0).toBe(1);
+    expect(coeffs.a1).toBe(0);
+
+    const flatBands = makeBandsFromGains([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(Math.abs(compositeResponseDb(flatBands, 1000))).toBeLessThan(0.01);
+  });
+
+  it('accurately boosts at center frequency for peaking filter', () => {
+    const bands = makeBandsFromGains([0, 0, 0, 0, 0, 6, 0, 0, 0, 0]);
+    const resp = compositeResponseDb(bands, 1000);
+    expect(resp).toBeCloseTo(6, 1);
+  });
+
+  it('computes negative auto-preamp headroom when bands boost', () => {
+    const boosting = makeBandsFromGains([4, 3, 0, 0, 0, 2, 0, 3, 2, 0]);
+    const preamp = computeAutoPreampDb(boosting);
+    expect(preamp).toBeLessThan(-3);
+  });
+
+  it('returns 0 dB auto-preamp when all bands are flat or cutting', () => {
+    const cutting = makeBandsFromGains([-2, -1, 0, -3, -2, 0, 0, -1, -2, 0]);
+    expect(computeAutoPreampDb(cutting)).toBe(0);
+  });
+
+  it('round-trips freqToX/xToFreq and gainToY/yToGain accurately', () => {
+    const x = freqToX(1000, 800);
+    expect(xToFreq(x, 800)).toBeCloseTo(1000, 0);
+
+    const y = gainToY(-3.5, 300);
+    expect(yToGain(y, 300)).toBeCloseTo(-3.5, 1);
+  });
+
+  it('formats Hz and dB values cleanly', () => {
+    expect(formatFreq(31.5)).toBe('31.5');
+    expect(formatFreq(1000)).toBe('1k');
+    expect(formatFreq(16000)).toBe('16k');
+    expect(formatDb(3.5)).toBe('+3.5 dB');
+    expect(formatDb(-2)).toBe('-2.0 dB');
+    expect(formatDb(-0)).toBe('0.0 dB');
+  });
+});
+
+describe('Equalizer APO config generator & parser', () => {
+  it('generates clean bypass comment when disabled', () => {
+    const bands = makeBandsFromGains([3, 2, 0, 0, 0, 0, 1, 2, 3, 3]);
+    const cfg = generateApoConfig({
+      enabled: false,
+      preampDb: -3,
+      autoPreamp: true,
+      deviceSelector: 'INZONE H9 II',
+      presetName: 'INZONE H9 II — Studio Balanced',
+      bands,
+    });
+    expect(cfg).toContain('BYPASSED (OFF)');
+    expect(cfg).not.toContain('Filter 1:');
+  });
+
+  it('round-trips active config cleanly including device selector', () => {
+    const bands = makeBandsFromGains([3, 2.5, 0, -2, -1, 0, 1.5, 3, 2, 3.5]);
+    const cfg = generateApoConfig({
+      enabled: true,
+      preampDb: -4,
+      autoPreamp: false,
+      deviceSelector: 'INZONE H9 II',
+      presetName: 'Test H9 II',
+      bands,
+    });
+
+    const parsed = parseApoConfig(cfg);
+    expect(parsed.deviceSelector).toBe('INZONE H9 II');
+    expect(parsed.preampDb).toBeCloseTo(-4, 1);
+    expect(parsed.bands.length).toBe(10);
+    expect(parsed.bands[0].type).toBe('LS');
+    expect(parsed.bands[0].gain).toBeCloseTo(3, 1);
+    expect(parsed.bands[9].type).toBe('HS');
+    expect(parsed.bands[9].gain).toBeCloseTo(3.5, 1);
+  });
+});
+
+describe('Preset library integrity', () => {
+  it('has unique IDs and valid 10-band arrays', () => {
+    const ids = new Set<string>();
+    for (const preset of BUILT_IN_PRESETS) {
+      expect(ids.has(preset.id)).toBe(false);
+      ids.add(preset.id);
+      expect(preset.bands.length).toBe(10);
+    }
+    expect(BUILT_IN_PRESETS.length).toBeGreaterThanOrEqual(25);
+  });
+
+  it('includes dedicated Sony INZONE H9 II presets', () => {
+    const h9 = BUILT_IN_PRESETS.filter((p) => p.category === 'inzone-h9-ii');
+    expect(h9.length).toBeGreaterThanOrEqual(6);
+  });
+});

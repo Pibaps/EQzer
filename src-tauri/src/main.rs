@@ -1,0 +1,86 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod apo;
+
+use apo::{ActionResult, ApoStatus};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager,
+};
+
+#[tauri::command]
+fn get_apo_status() -> ApoStatus {
+    apo::get_status()
+}
+
+#[tauri::command]
+fn apply_apo_config(config_content: String, _enabled: bool, _preset_name: String) -> ActionResult {
+    apo::write_eqzer_config(&config_content)
+}
+
+#[tauri::command]
+fn install_apo_include() -> ActionResult {
+    apo::install_include()
+}
+
+#[tauri::command]
+fn remove_apo_include() -> ActionResult {
+    apo::remove_include()
+}
+
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    open::that(url).map_err(|e| e.to_string())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let show_item = MenuItem::with_id(app, "show", "Open EQzer", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+            let _tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("EQzer — Windows 11 Equalizer")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_apo_status,
+            apply_apo_config,
+            install_apo_include,
+            remove_apo_include,
+            open_url
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running EQzer");
+}

@@ -1,0 +1,29 @@
+name: Build Windows 11 App
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    name: Build Tauri v2 (.msi / .exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: eqzer-v__VERSION__
+          releaseName: 'EQzer v__VERSION__'
+          releaseBody: 'Premium zero-hijack equalizer for Windows 11 with curated Sony INZONE H9 II presets.'
+          releaseDraft: true
+          prerelease: false
