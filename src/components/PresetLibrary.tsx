@@ -69,6 +69,17 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
   );
   const [query, setQuery] = useState('');
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: presets.length,
+      favorites: presets.filter((p) => favorites.includes(p.id)).length,
+    };
+    for (const p of presets) {
+      counts[p.category] = (counts[p.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [presets, favorites]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return presets.filter((p) => {
@@ -93,7 +104,7 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
         <div>
           <h2 className="text-sm font-semibold text-slate-100">Preset Library</h2>
           <p className="text-[11px] text-slate-400">
-            {presets.length} curated profiles • Sony INZONE H9 II included
+            {presets.length} acoustic profiles • {categoryCounts['inzone-h9-ii'] ?? 0} Sony INZONE H9 II
           </p>
         </div>
         <button
@@ -114,7 +125,7 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search presets (H9 II, FPS, bass, jazz...)"
+            placeholder="Search 76+ presets (H9 II, Valorant, CS2, XM6, rap...)"
             className="w-full rounded-xl border border-white/[0.08] bg-black/25 py-2 pr-3 pl-9 text-xs text-slate-100 placeholder-slate-500 outline-none transition focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-500/20"
           />
         </div>
@@ -124,6 +135,7 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
       <div className="flex flex-wrap gap-1.5 px-3 py-3">
         {CATEGORY_ORDER.map((cat) => {
           const isActive = selectedCat === cat;
+          const count = categoryCounts[cat] ?? 0;
           const label =
             cat === 'all'
               ? 'All'
@@ -144,7 +156,8 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
               }`}
             >
               <CategoryIcon cat={cat} />
-              {label}
+              <span>{label}</span>
+              <span className="font-mono-num text-[10px] opacity-65">{count}</span>
             </button>
           );
         })}

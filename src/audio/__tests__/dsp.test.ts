@@ -122,11 +122,11 @@ describe('Preset library integrity', () => {
       ids.add(preset.id);
       expect(preset.bands.length).toBe(10);
     }
-    expect(BUILT_IN_PRESETS.length).toBeGreaterThanOrEqual(25);
+    expect(BUILT_IN_PRESETS.length).toBeGreaterThanOrEqual(75);
   });
 
   it('includes dedicated Sony INZONE H9 II presets', () => {
     const h9 = BUILT_IN_PRESETS.filter((p) => p.category === 'inzone-h9-ii');
-    expect(h9.length).toBeGreaterThanOrEqual(6);
+    expect(h9.length).toBeGreaterThanOrEqual(16);
   });
 });

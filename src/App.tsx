@@ -84,7 +84,7 @@ export default function App() {
   );
   const [customPresets, setCustomPresets] = useState<EqPreset[]>(saved.customPresets ?? []);
   const [favorites, setFavorites] = useState<string[]>(
-    saved.favorites ?? ['h9ii-studio-balanced', 'h9ii-fps-footsteps', 'h9ii-music-hifi']
+    saved.favorites ?? ['h9ii-harman-xm6-fix', 'h9ii-fps-valorant', 'h9ii-music-hifi']
   );
 
   // A/B instant comparison slots
