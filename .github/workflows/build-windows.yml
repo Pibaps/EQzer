@@ -3,12 +3,16 @@ name: Build Windows 11 App
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
-    name: Build Tauri v2 (.msi / .exe)
+    name: Build EQzer Windows 11 Installer (.exe)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,8 +26,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: eqzer-v__VERSION__
-          releaseName: 'EQzer v__VERSION__'
-          releaseBody: 'Premium zero-hijack equalizer for Windows 11 with curated Sony INZONE H9 II presets.'
-          releaseDraft: true
+          tagName: v__VERSION__
+          releaseName: 'EQzer v__VERSION__ (Windows 11)'
+          releaseBody: |
+            ## EQzer — Windows 11 All-in-One Installer (.exe)
+
+            Téléchargez **`EQzer_1.0.0_x64-setup.exe`** ci-dessous, lancez-le, c'est prêt.
+            - **Zéro-hijack** : aucun périphérique virtuel, votre son Windows reste 100% intact.
+            - **32 presets inclus** dont **8 profils Sony INZONE H9 II**.
+            - **Installation du moteur audio en 1 clic** intégrée directement dans l'application.
+          releaseDraft: false
           prerelease: false
+          overwrite: true

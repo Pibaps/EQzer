@@ -3,14 +3,13 @@ import {
   CheckCircle2,
   Copy,
   Download,
-  ExternalLink,
   ShieldCheck,
   X,
   AlertCircle,
   Upload,
 } from 'lucide-react';
 import { ApoStatus } from '../types/eq';
-import { installApoInclude, openExternalUrl, removeApoInclude } from '../bridge/tauriBridge';
+import { installApoEngine, installApoInclude, removeApoInclude } from '../bridge/tauriBridge';
 
 interface SetupModalProps {
   isOpen: boolean;
@@ -31,6 +30,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
   const [importDraft, setImportDraft] = useState('');
 
   if (!isOpen) return null;
@@ -67,6 +67,15 @@ export const SetupModal: React.FC<SetupModalProps> = ({
     onRefreshStatus();
   };
 
+  const handleOneClickInstall = async () => {
+    setInstalling(true);
+    setActionMsg('Installation du moteur audio Windows en cours...');
+    const res = await installApoEngine();
+    setActionMsg(res.message);
+    setInstalling(false);
+    onRefreshStatus();
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#131824] p-6 shadow-2xl">
@@ -80,7 +89,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 Windows 11 Zero-Hijack Audio Engine
               </h3>
               <p className="text-xs text-slate-400">
-                Powered by native Equalizer APO — never touches your default Windows output device.
+                Built-in native Windows APO bridge — never touches your default output device.
               </p>
             </div>
           </div>
@@ -106,11 +115,11 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 <p className="text-sm font-medium text-slate-100">
                   {apoStatus?.installed
                     ? apoStatus.hooked
-                      ? 'Equalizer APO Connected (Zero-Hijack Active)'
-                      : 'Equalizer APO Installed — Needs One-Line Hook'
+                      ? 'Audio Engine Active (Zero-Hijack)'
+                      : 'Audio Engine Ready — Click Connect'
                     : apoStatus?.platform === 'web-preview'
                       ? 'Browser Preview Mode'
-                      : 'Equalizer APO Not Detected'}
+                      : 'Audio Engine Not Installed Yet'}
                 </p>
                 <p className="text-xs text-slate-400">{apoStatus?.message}</p>
               </div>
@@ -137,13 +146,12 @@ export const SetupModal: React.FC<SetupModalProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() =>
-                  void openExternalUrl('https://sourceforge.net/projects/equalizerapo/')
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-400/40 transition hover:bg-indigo-500/30"
+                disabled={installing}
+                onClick={() => void handleOneClickInstall()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
               >
-                Get Equalizer APO
-                <ExternalLink className="h-3.5 w-3.5" />
+                <Download className="h-3.5 w-3.5" />
+                {installing ? 'Installing...' : 'Install Audio Engine (1 Click)'}
               </button>
             )}
           </div>

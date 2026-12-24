@@ -1,6 +1,9 @@
 # EQzer
 
+[![Télécharger EQzer (.exe Windows 11)](https://img.shields.io/badge/T%C3%A9l%C3%A9charger_EQzer-.exe_Windows_11-6366f1?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/Pibaps/EQzer/releases/latest)
+
 **Égaliseur premium, ultra-simple et « zéro-hijack » pour Windows 11**, livré avec une bibliothèque de **32 presets soignés** dont **8 profils dédiés au Sony INZONE H9 II**.
+Tout est inclus dans un seul **`.exe`** (installation du moteur audio en 1 clic directement dans l'app, zéro logiciel externe à aller chercher).
 
 > **Pourquoi zéro-hijack ?**
 > Contrairement aux logiciels qui créent des périphériques audio virtuels et prennent l'aggro du son Windows (coupures quand on branche/débranche le casque, routing cassé avec les haut-parleurs), **EQzer** s'appuie sur **Equalizer APO** (natif Windows Audio Processing Object) :

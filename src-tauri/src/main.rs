@@ -30,6 +30,11 @@ fn remove_apo_include() -> ActionResult {
 }
 
 #[tauri::command]
+fn install_apo_engine() -> ActionResult {
+    apo::install_engine_via_winget()
+}
+
+#[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("Only https:// URLs are allowed".to_string());
@@ -86,6 +91,7 @@ fn main() {
             apply_apo_config,
             install_apo_include,
             remove_apo_include,
+            install_apo_engine,
             open_url
         ])
         .run(tauri::generate_context!())

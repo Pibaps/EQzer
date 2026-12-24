@@ -249,6 +249,53 @@ pub fn remove_include() -> ActionResult {
     }
 }
 
+/// Installs the native Windows Equalizer APO audio engine in 1 click via winget.
+pub fn install_engine_via_winget() -> ActionResult {
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        let output = Command::new("winget")
+            .args([
+                "install",
+                "-e",
+                "--id",
+                "EqualizerAPO.EqualizerAPO",
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ])
+            .output();
+
+        match output {
+            Ok(out) if out.status.success() => {
+                let _ = install_include();
+                ActionResult {
+                    ok: true,
+                    message: "Moteur audio installé et connecté ! Redémarre ton PC une fois si c'est la première installation.".to_string(),
+                }
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                ActionResult {
+                    ok: false,
+                    message: format!("Installation winget interrompue ({stderr})."),
+                }
+            }
+            Err(err) => ActionResult {
+                ok: false,
+                message: format!("winget introuvable : {err}"),
+            },
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        ActionResult {
+            ok: false,
+            message: "Disponible uniquement dans l'application Windows 11 EQzer.exe.".to_string(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
