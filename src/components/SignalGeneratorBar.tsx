@@ -88,7 +88,7 @@ export const SignalGeneratorBar: React.FC<SignalGeneratorBarProps> = React.memo(
     const vuClip = vuDb > -0.5;
 
     return (
-      <div className="panel-plate flex flex-col gap-2 rounded-lg px-3 py-2">
+      <div className="panel-plate flex shrink-0 flex-col gap-1.5 rounded-lg px-2.5 py-1.5">
         {/* Row 1: Preamp Headroom + L/R Balance */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">

@@ -41,17 +41,17 @@ export const BandInspector: React.FC<BandInspectorProps> = React.memo(
 
     return (
       <div
-        className="panel-well flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+        className="panel-well flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-xs"
         aria-label="Selected band parametric controls"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-mono-num text-[11px] font-semibold text-ink-secondary">
-            Band {bandIndex + 1}
+            B{bandIndex + 1}
           </span>
 
           {/* Filter Type */}
           <label className="flex items-center gap-1">
-            <span className="text-[11px] text-ink-muted">Type</span>
+            <span className="sr-only">Type</span>
             <select
               aria-label="Filter type"
               value={band.type}
@@ -62,7 +62,7 @@ export const BandInspector: React.FC<BandInspectorProps> = React.memo(
             >
               {FILTER_TYPES.map((ft) => (
                 <option key={ft} value={ft}>
-                  {FILTER_TYPE_META[ft].short} — {FILTER_TYPE_META[ft].label}
+                  {FILTER_TYPE_META[ft].short}
                 </option>
               ))}
             </select>
@@ -70,7 +70,7 @@ export const BandInspector: React.FC<BandInspectorProps> = React.memo(
 
           {/* Frequency Hz */}
           <label className="flex items-center gap-1">
-            <span className="text-[11px] text-ink-muted">Freq</span>
+            <span className="text-[11px] text-ink-muted">Hz</span>
             <input
               type="number"
               aria-label="Band frequency in Hz"
@@ -82,14 +82,13 @@ export const BandInspector: React.FC<BandInspectorProps> = React.memo(
                 const v = parseFloat(e.target.value);
                 if (Number.isFinite(v)) onUpdate(band.id, { freq: v }, false);
               }}
-              className="h-7 w-[74px] rounded border border-hairline bg-panel px-1.5 font-mono-num text-xs text-ink-primary"
+              className="h-7 w-[64px] rounded border border-hairline bg-panel px-1.5 font-mono-num text-xs text-ink-primary"
             />
-            <span className="text-[11px] text-ink-muted">Hz</span>
           </label>
 
           {/* Gain dB */}
           <label className="flex items-center gap-1">
-            <span className="text-[11px] text-ink-muted">Gain</span>
+            <span className="text-[11px] text-ink-muted">dB</span>
             <input
               type="number"
               aria-label="Band gain in dB"
@@ -102,9 +101,8 @@ export const BandInspector: React.FC<BandInspectorProps> = React.memo(
                 const v = parseFloat(e.target.value);
                 if (Number.isFinite(v)) onUpdate(band.id, { gain: v }, false);
               }}
-              className="h-7 w-[64px] rounded border border-hairline bg-panel px-1.5 font-mono-num text-xs text-ink-primary disabled:opacity-45"
+              className="h-7 w-[54px] rounded border border-hairline bg-panel px-1.5 font-mono-num text-xs text-ink-primary disabled:opacity-45"
             />
-            <span className="text-[11px] text-ink-muted">dB</span>
           </label>
 
           {/* Q Factor */}
@@ -121,7 +119,7 @@ export const BandInspector: React.FC<BandInspectorProps> = React.memo(
                 const v = parseFloat(e.target.value);
                 if (Number.isFinite(v)) onUpdate(band.id, { q: v }, false);
               }}
-              className="h-7 w-[62px] rounded border border-hairline bg-panel px-1.5 font-mono-num text-xs text-ink-primary"
+              className="h-7 w-[52px] rounded border border-hairline bg-panel px-1.5 font-mono-num text-xs text-ink-primary"
             />
           </label>
 

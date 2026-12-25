@@ -143,7 +143,7 @@ const FaderColumn: React.FC<FaderColumnProps> = React.memo(
               : `${FILTER_TYPE_META[band.type].label}`
           }
           aria-disabled={!interactive}
-          className={`relative flex h-24 w-7 touch-none items-center justify-center rounded ${
+          className={`relative flex h-16 w-7 touch-none items-center justify-center rounded xl:h-24 ${
             interactive ? 'cursor-ns-resize' : 'cursor-not-allowed opacity-45'
           }`}
           onPointerDown={(e) => {
@@ -253,7 +253,7 @@ export const BandSliders: React.FC<BandSlidersProps> = React.memo(
   }) => {
     return (
       <div
-        className="flex items-stretch gap-1 overflow-x-auto pb-0.5"
+        className="flex shrink-0 items-stretch gap-1 overflow-x-auto pb-0.5"
         aria-label="Equalizer band faders"
       >
         {bands.map((band) => (

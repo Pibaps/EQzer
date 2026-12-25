@@ -47,7 +47,7 @@ interface EqGraphProps {
 
 const GRID_FREQS = [20, 31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000, 20000];
 const SCALE_OPTIONS: GraphScaleDb[] = [6, 12, 18, 24];
-const PAD = { top: 18, right: 18, bottom: 26, left: 42 };
+const PAD = { top: 16, right: 18, bottom: 26, left: 46 };
 
 function getGridDbs(scale: GraphScaleDb): number[] {
   if (scale === 6) return [-6, -3, 0, 3, 6];
@@ -93,7 +93,7 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
         const entry = entries[0];
         if (!entry) return;
         const w = Math.max(320, Math.round(entry.contentRect.width));
-        const h = Math.max(175, Math.round(entry.contentRect.height));
+        const h = Math.max(110, Math.round(entry.contentRect.height));
         setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
       });
       obs.observe(el);
@@ -304,7 +304,7 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
     };
 
     return (
-      <section className="flex min-h-0 flex-1 flex-col gap-1.5" aria-label="Parametric frequency response graph">
+      <section className="flex min-h-0 flex-1 flex-col gap-1 overflow-hidden" aria-label="Parametric frequency response graph">
         {/* Compact Graph Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2 text-xs">
@@ -360,7 +360,7 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
         {/* Dynamic ResizeObserver SVG Acoustic Screen */}
         <div
           ref={containerRef}
-          className="screen-well relative min-h-[175px] flex-1 overflow-hidden rounded-lg"
+          className="screen-well relative min-h-[110px] flex-1 overflow-hidden rounded-lg"
         >
           <svg
             ref={svgRef}

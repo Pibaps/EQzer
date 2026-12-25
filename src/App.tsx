@@ -198,7 +198,7 @@ export function App() {
         )}
 
         {/* Main Desktop 2-Column Grid aligned at minWidth 960px (no 1440px cap, fits 960x640 cleanly) */}
-        <main className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 min-[960px]:grid-cols-[minmax(0,1fr)_310px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <main className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 min-[960px]:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_330px]">
           {/* Left: Parametric Workspace */}
           <div className="flex min-h-0 flex-col gap-2">
             {/* Active Preset Strip */}
