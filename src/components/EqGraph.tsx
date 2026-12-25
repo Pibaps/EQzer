@@ -4,12 +4,11 @@ import {
   MAX_GAIN,
   MIN_GAIN,
   clamp,
-  compositeResponseDb,
+  computeCurvePoints,
   formatDb,
   formatFreq,
   freqToX,
   gainToY,
-  logspaceFreqs,
   yToGain,
 } from '../audio/dsp';
 
@@ -34,42 +33,50 @@ export const EqGraph: React.FC<EqGraphProps> = ({
   onChangeBandGain,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const lastTapRef = useRef<{ id: string; time: number } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
 
   const width = 920;
-  const height = 270;
-  const padLeft = 42;
-  const padRight = 18;
-  const padTop = 20;
-  const padBottom = 30;
+  const height = 230;
+  const padLeft = 40;
+  const padRight = 16;
+  const padTop = 16;
+  const padBottom = 26;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
+  const zeroY = padTop + gainToY(0, plotH, MAX_GAIN);
 
   const { curvePath, fillPath } = useMemo(() => {
-    const freqs = logspaceFreqs(200);
-    const pts = freqs.map((f) => {
-      const db = enabled ? compositeResponseDb(bands, f) : 0;
-      const x = padLeft + freqToX(f, plotW);
-      const y = padTop + gainToY(db, plotH, MAX_GAIN);
-      return { x, y };
-    });
+    if (!enabled) {
+      const startX = padLeft;
+      const endX = padLeft + plotW;
+      const flat = `M ${startX.toFixed(2)} ${zeroY.toFixed(2)} L ${endX.toFixed(2)} ${zeroY.toFixed(2)}`;
+      return { curvePath: flat, fillPath: '' };
+    }
+
+    const samples = computeCurvePoints(bands, 200);
+    const pts = samples.map(({ freq, db }) => ({
+      x: padLeft + freqToX(freq, plotW),
+      y: padTop + gainToY(db, plotH, MAX_GAIN),
+    }));
 
     const line = pts
       .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
       .join(' ');
-    const zeroY = padTop + gainToY(0, plotH, MAX_GAIN);
     const fill = `${line} L ${pts[pts.length - 1].x.toFixed(2)} ${zeroY.toFixed(2)} L ${pts[0].x.toFixed(2)} ${zeroY.toFixed(2)} Z`;
     return { curvePath: line, fillPath: fill };
-  }, [bands, enabled, plotW, plotH]);
+  }, [bands, enabled, plotW, plotH, zeroY]);
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!draggingId || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
+    if (rect.height <= 0) return;
     const scaleY = height / rect.height;
     const svgY = (e.clientY - rect.top) * scaleY;
     const rawGain = yToGain(svgY - padTop, plotH, MAX_GAIN);
-    const snapped = Math.round(clamp(rawGain, MIN_GAIN, MAX_GAIN) * 2) / 2;
+    const precision = e.shiftKey ? 10 : 2;
+    const snapped = Math.round(clamp(rawGain, MIN_GAIN, MAX_GAIN) * precision) / precision;
     onChangeBandGain(draggingId, snapped);
   };
 
@@ -83,189 +90,245 @@ export const EqGraph: React.FC<EqGraphProps> = ({
   };
 
   const activeBand = bands.find((b) => b.id === (draggingId ?? hoverId ?? selectedBandId));
-  const zeroY = padTop + gainToY(0, plotH, MAX_GAIN);
 
   return (
-    <div className="relative rounded-2xl border border-white/[0.07] bg-[#111520]/80 p-3 shadow-inner shadow-black/40 backdrop-blur-md">
-      <div className="mb-1.5 flex items-center justify-between px-2">
-        <div className="flex items-center gap-2.5 text-xs text-slate-400">
-          <span className="font-medium tracking-wide text-slate-200 uppercase">
-            Frequency Response
-          </span>
-          <span className="rounded-full bg-white/[0.05] px-2 py-0.5 font-mono-num text-[11px] text-slate-400">
+    <div className="panel-plate rounded-lg p-3">
+      {/* Instrument faceplate header */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="engraved-label text-[#181c19]">Frequency Response</span>
+          <span className="engraved-label border-l border-[#181c19]/15 pl-2">
             20 Hz — 20 kHz
           </span>
           {!enabled && (
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">
-              Bypassed (Flat)
+            <span className="rounded-sm border border-[#c94624]/40 bg-[#c94624]/10 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold tracking-wider text-[#c94624] uppercase">
+              Bypassed
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] font-mono-num">
+        <div className="flex flex-wrap items-center gap-2.5 font-mono-num text-[11px]">
           {activeBand ? (
-            <span className="rounded-md bg-indigo-500/15 px-2 py-0.5 text-indigo-200">
-              {formatFreq(activeBand.freq)} Hz · {formatDb(activeBand.gain)} · Q {activeBand.q.toFixed(2)}
+            <span className="rounded-sm border border-[#181c19]/15 bg-[#e1dcd0] px-2 py-0.5 text-[#181c19]">
+              {formatFreq(activeBand.freq)} Hz · {formatDb(activeBand.gain)} · Q{' '}
+              {activeBand.q.toFixed(2)}
             </span>
           ) : (
-            <span className="text-slate-500">Drag nodes to sculpt • Double-click to reset</span>
+            <span className="hidden text-[#727a74] sm:inline">
+              Drag nodes to sculpt · Double-click to reset
+            </span>
           )}
-          <span className="text-slate-400">
-            Preamp:{' '}
-            <strong className={preampDb < -0.1 ? 'text-cyan-300' : 'text-slate-200'}>
+          <span className="flex items-center gap-1.5 sm:border-l sm:border-[#181c19]/15 sm:pl-2.5">
+            <span className="engraved-label">Preamp</span>
+            <strong
+              className={
+                enabled && preampDb < -0.1
+                  ? 'font-semibold text-[#1f5c47]'
+                  : 'font-semibold text-[#181c19]'
+              }
+            >
               {enabled ? formatDb(preampDb) : '0.0 dB'}
             </strong>
           </span>
         </div>
       </div>
 
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${width} ${height}`}
-        className="h-auto w-full select-none touch-none"
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-      >
-        <defs>
-          <linearGradient id="eqCurveStroke" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor={enabled ? '#818cf8' : '#64748b'} />
-            <stop offset="50%" stopColor={enabled ? '#60a5fa' : '#64748b'} />
-            <stop offset="100%" stopColor={enabled ? '#22d3ee' : '#64748b'} />
-          </linearGradient>
-          <linearGradient id="eqCurveFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={enabled ? '#6366f1' : '#475569'} stopOpacity={enabled ? 0.34 : 0.12} />
-            <stop offset="100%" stopColor={enabled ? '#22d3ee' : '#475569'} stopOpacity="0.02" />
-          </linearGradient>
-          <filter id="glow" x="-20%" y="-40%" width="140%" height="180%">
-            <feGaussianBlur stdDeviation="3.5" result="coloredBlur" />
-            <feMerge>
-              <feMergeNode in="coloredBlur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
+      {/* Recessed phosphor-slate optical measurement screen */}
+      <div className="screen-well overflow-hidden rounded-md">
+        <div>
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${width} ${height}`}
+            className="block h-auto w-full select-none touch-none"
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onLostPointerCapture={handlePointerUp}
+          >
+            {/* Horizontal dB grid */}
+            {GRID_DBS.map((db) => {
+              const y = padTop + gainToY(db, plotH, MAX_GAIN);
+              const isZero = db === 0;
+              return (
+                <g key={db}>
+                  <line
+                    x1={padLeft}
+                    y1={y}
+                    x2={width - padRight}
+                    y2={y}
+                    stroke={isZero ? '#c94624' : '#2a362f'}
+                    strokeOpacity={isZero ? (enabled ? 0.9 : 0.45) : 1}
+                    strokeWidth={isZero ? 1.1 : 1}
+                    strokeDasharray={isZero ? undefined : '3 3'}
+                  />
+                  <text
+                    x={padLeft - 7}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fill={isZero ? '#c94624' : '#596b60'}
+                    className="font-mono-num text-[10px]"
+                  >
+                    {db > 0 ? `+${db}` : db}
+                  </text>
+                </g>
+              );
+            })}
 
-        {/* Horizontal dB grid */}
-        {GRID_DBS.map((db) => {
-          const y = padTop + gainToY(db, plotH, MAX_GAIN);
-          const isZero = db === 0;
-          return (
-            <g key={db}>
-              <line
-                x1={padLeft}
-                y1={y}
-                x2={width - padRight}
-                y2={y}
-                stroke={isZero ? 'rgba(148,163,184,0.34)' : 'rgba(148,163,184,0.09)'}
-                strokeWidth={isZero ? 1.2 : 1}
-                strokeDasharray={isZero ? undefined : '4 4'}
+            {/* Vertical frequency grid */}
+            {GRID_FREQS.map((freq) => {
+              const x = padLeft + freqToX(freq, plotW);
+              return (
+                <g key={freq}>
+                  <line
+                    x1={x}
+                    y1={padTop}
+                    x2={x}
+                    y2={height - padBottom}
+                    stroke="#2a362f"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={x}
+                    y={height - 8}
+                    textAnchor="middle"
+                    fill="#596b60"
+                    className="font-mono-num text-[10px]"
+                  >
+                    {formatFreq(freq)}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Plot frame border */}
+            <rect
+              x={padLeft}
+              y={padTop}
+              width={plotW}
+              height={plotH}
+              fill="none"
+              stroke="#2a362f"
+              strokeWidth={1}
+            />
+
+            {/* Subtle phosphor fill down to 0 dB line */}
+            {enabled && fillPath && (
+              <path
+                d={fillPath}
+                fill="rgba(107, 229, 166, 0.14)"
               />
-              <text
-                x={padLeft - 8}
-                y={y + 4}
-                textAnchor="end"
-                className="fill-slate-500 text-[10px] font-mono-num"
-              >
-                {db > 0 ? `+${db}` : db}
-              </text>
-            </g>
-          );
-        })}
+            )}
 
-        {/* Vertical frequency grid */}
-        {GRID_FREQS.map((freq) => {
-          const x = padLeft + freqToX(freq, plotW);
-          return (
-            <g key={freq}>
-              <line
-                x1={x}
-                y1={padTop}
-                x2={x}
-                y2={height - padBottom}
-                stroke="rgba(148,163,184,0.07)"
-                strokeWidth={1}
-              />
-              <text
-                x={x}
-                y={height - 10}
-                textAnchor="middle"
-                className="fill-slate-500 text-[10px] font-mono-num"
-              >
-                {formatFreq(freq)}
-              </text>
-            </g>
-          );
-        })}
+            {/* Composite response trace */}
+            <path
+              d={curvePath}
+              fill="none"
+              stroke={enabled ? '#6be5a6' : '#637068'}
+              strokeWidth={enabled ? 2.2 : 1.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
 
-        {/* Shaded response fill & glowing curve */}
-        <path d={fillPath} fill="url(#eqCurveFill)" className="transition-all duration-150" />
-        <path
-          d={curvePath}
-          fill="none"
-          stroke="url(#eqCurveStroke)"
-          strokeWidth={enabled ? 2.8 : 1.8}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          filter={enabled ? 'url(#glow)' : undefined}
-          className="transition-all duration-150"
-        />
+            {/* Interactive control nodes */}
+            {bands.map((band) => {
+              const isInteractive = enabled && band.enabled;
+              const x = padLeft + freqToX(band.freq, plotW);
+              const y = padTop + gainToY(isInteractive ? band.gain : 0, plotH, MAX_GAIN);
+              const isSelected =
+                band.id === selectedBandId || band.id === draggingId || band.id === hoverId;
+              const isShelf = band.type === 'LS' || band.type === 'HS';
 
-        {/* Interactive nodes */}
-        {bands.map((band) => {
-          const x = padLeft + freqToX(band.freq, plotW);
-          const y = padTop + gainToY(enabled && band.enabled ? band.gain : 0, plotH, MAX_GAIN);
-          const isSelected = band.id === selectedBandId || band.id === draggingId || band.id === hoverId;
+              const nodeFill = !isInteractive
+                ? '#424e47'
+                : isShelf
+                  ? '#e2a93b'
+                  : '#f4f1ea';
+              const nodeStroke = !isInteractive
+                ? '#2a362f'
+                : isShelf
+                  ? '#141916'
+                  : '#1f5c47';
 
-          return (
-            <g
-              key={band.id}
-              style={{ cursor: 'ns-resize' }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                svgRef.current?.setPointerCapture(e.pointerId);
-                onSelectBand(band.id);
-                setDraggingId(band.id);
-              }}
-              onPointerEnter={() => setHoverId(band.id)}
-              onPointerLeave={() => setHoverId(null)}
-              onDoubleClick={() => onChangeBandGain(band.id, 0)}
-            >
-              {/* Vertical guide stem */}
-              {isSelected && enabled && (
-                <line
-                  x1={x}
-                  y1={zeroY}
-                  x2={x}
-                  y2={y}
-                  stroke="rgba(129,140,248,0.45)"
-                  strokeWidth={1.5}
-                  strokeDasharray="3 3"
-                />
-              )}
-              <circle cx={x} cy={y} r={14} fill="transparent" />
-              {isSelected && (
-                <circle
-                  cx={x}
-                  cy={y}
-                  r={10}
-                  fill="rgba(99,102,241,0.22)"
-                  stroke="rgba(129,140,248,0.5)"
-                  strokeWidth={1}
-                />
-              )}
-              <circle
-                cx={x}
-                cy={y}
-                r={isSelected ? 5.8 : 4.5}
-                fill={enabled ? '#f8fafc' : '#94a3b8'}
-                stroke={enabled ? (band.type === 'PK' ? '#6366f1' : '#22d3ee') : '#475569'}
-                strokeWidth={2.2}
-              />
-            </g>
-          );
-        })}
-      </svg>
+              return (
+                <g
+                  key={band.id}
+                  style={{ cursor: isInteractive ? 'ns-resize' : 'pointer' }}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    e.stopPropagation();
+                    onSelectBand(band.id);
+                    if (!enabled || !band.enabled) return;
+
+                    const now = performance.now();
+                    if (
+                      lastTapRef.current &&
+                      lastTapRef.current.id === band.id &&
+                      now - lastTapRef.current.time < 400
+                    ) {
+                      lastTapRef.current = null;
+                      setDraggingId(null);
+                      onChangeBandGain(band.id, 0);
+                      return;
+                    }
+
+                    lastTapRef.current = { id: band.id, time: now };
+                    svgRef.current?.setPointerCapture(e.pointerId);
+                    setDraggingId(band.id);
+                  }}
+                  onPointerEnter={() => setHoverId(band.id)}
+                  onPointerLeave={() => setHoverId(null)}
+                  onDoubleClick={() => {
+                    if (!enabled || !band.enabled) return;
+                    onChangeBandGain(band.id, 0);
+                  }}
+                >
+                  {/* Vertical hairline stem on active selection */}
+                  {isSelected && isInteractive && (
+                    <line
+                      x1={x}
+                      y1={zeroY}
+                      x2={x}
+                      y2={y}
+                      stroke={isShelf ? 'rgba(226, 169, 59, 0.55)' : 'rgba(107, 229, 166, 0.55)'}
+                      strokeWidth={1.2}
+                      strokeDasharray="2 2"
+                      pointerEvents="none"
+                    />
+                  )}
+
+                  {/* Reticle ring when selected/hovered */}
+                  {isSelected && (
+                    <circle
+                      cx={x}
+                      cy={y}
+                      r={9.5}
+                      fill="none"
+                      stroke={isInteractive ? '#6be5a6' : '#637068'}
+                      strokeOpacity={0.55}
+                      strokeWidth={1}
+                      pointerEvents="none"
+                    />
+                  )}
+
+                  {/* Control node dot */}
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={isSelected ? 5.2 : 4.2}
+                    fill={nodeFill}
+                    stroke={nodeStroke}
+                    strokeWidth={2}
+                    pointerEvents="none"
+                  />
+
+                  {/* Generous invisible hit target (last in paint order so never occluded) */}
+                  <circle cx={x} cy={y} r={14} fill="transparent" />
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
     </div>
   );
 };

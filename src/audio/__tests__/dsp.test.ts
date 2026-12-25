@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
+  biquadMagnitudeDb,
   computeAutoPreampDb,
   computeBiquadCoeffs,
+  computeCurvePoints,
+  computePeakBoostDb,
   compositeResponseDb,
   formatDb,
   formatFreq,
@@ -11,7 +14,7 @@ import {
   yToGain,
 } from '../dsp';
 import { generateApoConfig, parseApoConfig } from '../apoConfig';
-import { makeBandsFromGains } from '../../types/eq';
+import { EqBand, PREAMP_MIN_DB, makeBandsFromGains } from '../../types/eq';
 import { BUILT_IN_PRESETS } from '../../data/presets';
 
 describe('RBJ Biquad DSP math', () => {
@@ -30,10 +33,39 @@ describe('RBJ Biquad DSP math', () => {
     expect(resp).toBeCloseTo(6, 1);
   });
 
+  it('accurately boosts low frequencies for LS (low-shelf) and leaves high frequencies near 0 dB', () => {
+    const lsBands: EqBand[] = [
+      { id: 'ls', freq: 100, gain: 6, q: 0.71, type: 'LS', enabled: true },
+    ];
+    const lowResp = compositeResponseDb(lsBands, 30);
+    const highResp = compositeResponseDb(lsBands, 10000);
+    expect(lowResp).toBeGreaterThan(5.0);
+    expect(lowResp).toBeLessThan(6.5);
+    expect(Math.abs(highResp)).toBeLessThan(0.05);
+  });
+
+  it('accurately boosts high frequencies for HS (high-shelf) and leaves low frequencies near 0 dB', () => {
+    const hsBands: EqBand[] = [
+      { id: 'hs', freq: 8000, gain: 6, q: 0.71, type: 'HS', enabled: true },
+    ];
+    const highResp = compositeResponseDb(hsBands, 16000);
+    const lowResp = compositeResponseDb(hsBands, 100);
+    expect(highResp).toBeGreaterThan(4.5);
+    expect(highResp).toBeLessThan(6.5);
+    expect(Math.abs(lowResp)).toBeLessThan(0.05);
+  });
+
   it('computes negative auto-preamp headroom when bands boost', () => {
     const boosting = makeBandsFromGains([4, 3, 0, 0, 0, 2, 0, 3, 2, 0]);
     const preamp = computeAutoPreampDb(boosting);
     expect(preamp).toBeLessThan(-3);
+  });
+
+  it('clamps computeAutoPreampDb at PREAMP_MIN_DB (-18 dB) for extreme multi-band boosts', () => {
+    const extremeBoost = makeBandsFromGains([15, 15, 15, 15, 15, 15, 15, 15, 15, 15]);
+    const preamp = computeAutoPreampDb(extremeBoost);
+    expect(preamp).toBe(PREAMP_MIN_DB);
+    expect(preamp).toBe(-18);
   });
 
   it('returns 0 dB auto-preamp when all bands are flat or cutting', () => {
@@ -56,6 +88,70 @@ describe('RBJ Biquad DSP math', () => {
     expect(formatDb(3.5)).toBe('+3.5 dB');
     expect(formatDb(-2)).toBe('-2.0 dB');
     expect(formatDb(-0)).toBe('0.0 dB');
+  });
+
+  it('computeCurvePoints matches compositeResponseDb at sampled frequencies', () => {
+    const bands = makeBandsFromGains([3.5, 2.0, -1.5, -2.5, -1.0, 0.0, 2.0, 4.0, 2.5, 2.0]);
+    const points = computeCurvePoints(bands, 64);
+    expect(points).toHaveLength(64);
+
+    for (const pt of points) {
+      expect(pt.db).toBeCloseTo(compositeResponseDb(bands, pt.freq), 6);
+    }
+  });
+
+  it('computePeakBoostDb catches a narrow high-Q peak between log-spaced grid points', () => {
+    const narrowPeakBands: EqBand[] = [
+      { id: 'narrow', freq: 1337, gain: 9, q: 10, type: 'PK', enabled: true },
+    ];
+    const peak = computePeakBoostDb(narrowPeakBands);
+    expect(peak).toBeCloseTo(9, 1);
+  });
+
+  it('safely handles NaN, zero, and negative freq and Q without returning NaN', () => {
+    const badInputs = [
+      { freq: Number.NaN, q: 1.41 },
+      { freq: 0, q: 1.41 },
+      { freq: -500, q: 1.41 },
+      { freq: 1000, q: Number.NaN },
+      { freq: 1000, q: 0 },
+      { freq: 1000, q: -2 },
+    ];
+
+    for (const { freq, q } of badInputs) {
+      const coeffs = computeBiquadCoeffs('PK', freq, 6, q);
+      expect(Number.isFinite(coeffs.b0)).toBe(true);
+      expect(Number.isFinite(coeffs.b1)).toBe(true);
+      expect(Number.isFinite(coeffs.b2)).toBe(true);
+      expect(Number.isFinite(coeffs.a0)).toBe(true);
+      expect(Number.isFinite(coeffs.a1)).toBe(true);
+      expect(Number.isFinite(coeffs.a2)).toBe(true);
+
+      const mag = biquadMagnitudeDb(coeffs, freq);
+      expect(Number.isFinite(mag)).toBe(true);
+      expect(Number.isNaN(mag)).toBe(false);
+    }
+
+    const validCoeffs = computeBiquadCoeffs('PK', 1000, 6, 1.41);
+    for (const badFreq of [Number.NaN, 0, -100]) {
+      expect(biquadMagnitudeDb(validCoeffs, badFreq)).toBe(0);
+    }
+
+    const badBands: EqBand[] = [
+      { id: 'nan-freq', freq: Number.NaN, gain: 6, q: 1.41, type: 'PK', enabled: true },
+      { id: 'zero-freq', freq: 0, gain: 6, q: 1.41, type: 'PK', enabled: true },
+      { id: 'neg-freq', freq: -100, gain: 6, q: 1.41, type: 'PK', enabled: true },
+      { id: 'nan-q', freq: 1000, gain: 6, q: Number.NaN, type: 'PK', enabled: true },
+      { id: 'zero-q', freq: 1000, gain: 6, q: 0, type: 'PK', enabled: true },
+      { id: 'neg-q', freq: 1000, gain: 6, q: -1.5, type: 'PK', enabled: true },
+    ];
+
+    for (const testFreq of [1000, Number.NaN, 0, -250]) {
+      const resp = compositeResponseDb(badBands, testFreq);
+      expect(Number.isFinite(resp)).toBe(true);
+      expect(Number.isNaN(resp)).toBe(false);
+      expect(resp).toBe(0);
+    }
   });
 });
 

@@ -1,21 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Headphones,
+  Music,
+  Play,
   Power,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
-  Volume2,
-  Play,
   Square,
-  Music,
   Upload,
-  Check,
-  Copy,
-  Headphones,
+  Volume2,
 } from 'lucide-react';
-import { ApoStatus, EqBand, EqPreset, makeBandsFromGains } from './types/eq';
+import {
+  ApoStatus,
+  EqBand,
+  EqPreset,
+  PREAMP_MAX_DB,
+  PREAMP_MIN_DB,
+  makeBandsFromGains,
+} from './types/eq';
 import { BUILT_IN_PRESETS, DEFAULT_PRESET_ID } from './data/presets';
-import { computeAutoPreampDb, formatDb } from './audio/dsp';
+import { clamp, computeAutoPreampDb, formatDb } from './audio/dsp';
 import { generateApoConfig, parseApoConfig } from './audio/apoConfig';
 import { AuditionEngine } from './audio/auditionEngine';
 import { applyApoConfig, getApoStatus, installApoInclude } from './bridge/tauriBridge';
@@ -24,48 +32,166 @@ import { BandSliders } from './components/BandSliders';
 import { PresetLibrary } from './components/PresetLibrary';
 import { SetupModal } from './components/SetupModal';
 
-const STORAGE_KEY = 'eqzer.state.v1';
+export const STORAGE_KEY = 'eqzer.state.v1';
 
-interface PersistedState {
+export interface PersistedState {
   masterEnabled: boolean;
   autoPreamp: boolean;
   manualPreamp: number;
-  activePresetId: string;
+  activeSlot: 'A' | 'B';
+  presetIdA: string;
+  presetIdB: string;
+  activePresetId?: string; // legacy v1 field
   selectedDeviceSelector: string;
   customPresets: EqPreset[];
   favorites: string[];
   bands: EqBand[];
+  bandsB?: EqBand[];
 }
 
-function isValidBand(b: unknown): b is EqBand {
-  if (!b || typeof b !== 'object') return false;
+function normalizeDeviceSelector(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'all') return 'all';
+  return trimmed;
+}
+
+export function sanitizeBand(b: unknown, idx: number): EqBand | null {
+  if (!b || typeof b !== 'object') return null;
   const band = b as Record<string, unknown>;
-  return (
-    typeof band.id === 'string' &&
-    typeof band.freq === 'number' &&
-    Number.isFinite(band.freq) &&
-    typeof band.gain === 'number' &&
-    Number.isFinite(band.gain) &&
-    typeof band.q === 'number' &&
-    Number.isFinite(band.q) &&
-    (band.type === 'PK' || band.type === 'LS' || band.type === 'HS') &&
-    typeof band.enabled === 'boolean'
-  );
+  if (
+    typeof band.id !== 'string' ||
+    typeof band.freq !== 'number' ||
+    !Number.isFinite(band.freq) ||
+    typeof band.gain !== 'number' ||
+    !Number.isFinite(band.gain) ||
+    typeof band.q !== 'number' ||
+    !Number.isFinite(band.q) ||
+    (band.type !== 'PK' && band.type !== 'LS' && band.type !== 'HS') ||
+    typeof band.enabled !== 'boolean'
+  ) {
+    return null;
+  }
+  const cleanId = band.id.trim();
+  return {
+    id: cleanId || `band-${idx}`,
+    freq: clamp(band.freq, 20, 20000),
+    gain: clamp(band.gain, -15, 15),
+    q: clamp(band.q, 0.1, 18),
+    type: band.type,
+    enabled: band.enabled,
+  };
 }
 
-function loadState(): Partial<PersistedState> {
+function sanitizeBandArray(raw: unknown): EqBand[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: EqBand[] = [];
+  raw.forEach((b, i) => {
+    const clean = sanitizeBand(b, i);
+    if (!clean) return;
+    let id = clean.id;
+    if (seen.has(id)) {
+      id = `${id}-${i}`;
+    }
+    seen.add(id);
+    out.push({ ...clean, id });
+  });
+  return out;
+}
+
+export function sanitizePreset(p: unknown): EqPreset | null {
+  if (!p || typeof p !== 'object') return null;
+  const obj = p as Record<string, unknown>;
+  if (typeof obj.id !== 'string' || typeof obj.name !== 'string' || !Array.isArray(obj.bands)) {
+    return null;
+  }
+  const cleanId = obj.id.trim();
+  const cleanName = obj.name.trim();
+  if (!cleanId || !cleanName) return null;
+
+  const cleanBands = sanitizeBandArray(obj.bands);
+  if (cleanBands.length === 0) return null;
+
+  return {
+    id: cleanId,
+    name: cleanName,
+    subtitle: typeof obj.subtitle === 'string' ? obj.subtitle : 'Custom User Profile',
+    category: 'custom',
+    description:
+      typeof obj.description === 'string' ? obj.description : 'Saved from EQzer custom curve.',
+    tags: Array.isArray(obj.tags)
+      ? obj.tags.filter((t): t is string => typeof t === 'string')
+      : ['Custom'],
+    preamp:
+      typeof obj.preamp === 'number' && Number.isFinite(obj.preamp)
+        ? clamp(obj.preamp, PREAMP_MIN_DB, PREAMP_MAX_DB)
+        : 0,
+    autoPreamp: typeof obj.autoPreamp === 'boolean' ? obj.autoPreamp : true,
+    recommendedDevice:
+      typeof obj.recommendedDevice === 'string'
+        ? normalizeDeviceSelector(obj.recommendedDevice)
+        : 'all',
+    bands: cleanBands,
+    isCustom: true,
+    createdAt:
+      typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt)
+        ? obj.createdAt
+        : Date.now(),
+  };
+}
+
+export function loadState(): Partial<PersistedState> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    if (parsed.bands && (!Array.isArray(parsed.bands) || !parsed.bands.every(isValidBand))) {
-      delete parsed.bands;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    const result: Partial<PersistedState> = {};
+    if (typeof parsed.masterEnabled === 'boolean') result.masterEnabled = parsed.masterEnabled;
+    if (typeof parsed.autoPreamp === 'boolean') result.autoPreamp = parsed.autoPreamp;
+    if (typeof parsed.manualPreamp === 'number' && Number.isFinite(parsed.manualPreamp)) {
+      result.manualPreamp = clamp(parsed.manualPreamp, PREAMP_MIN_DB, PREAMP_MAX_DB);
     }
-    return parsed;
+    if (parsed.activeSlot === 'A' || parsed.activeSlot === 'B') {
+      result.activeSlot = parsed.activeSlot;
+    }
+    if (typeof parsed.presetIdA === 'string' && parsed.presetIdA.trim()) {
+      result.presetIdA = parsed.presetIdA.trim();
+    } else if (typeof parsed.activePresetId === 'string' && parsed.activePresetId.trim()) {
+      result.presetIdA = parsed.activePresetId.trim();
+    }
+    if (typeof parsed.presetIdB === 'string' && parsed.presetIdB.trim()) {
+      result.presetIdB = parsed.presetIdB.trim();
+    }
+    if (typeof parsed.selectedDeviceSelector === 'string' && parsed.selectedDeviceSelector.trim()) {
+      result.selectedDeviceSelector = normalizeDeviceSelector(parsed.selectedDeviceSelector);
+    }
+    if (Array.isArray(parsed.favorites)) {
+      result.favorites = parsed.favorites.filter((f): f is string => typeof f === 'string');
+    }
+    if (Array.isArray(parsed.customPresets)) {
+      result.customPresets = parsed.customPresets
+        .map(sanitizePreset)
+        .filter((p): p is EqPreset => p !== null);
+    }
+    const cleanA = sanitizeBandArray(parsed.bands);
+    if (cleanA.length > 0) result.bands = cleanA;
+
+    const cleanB = sanitizeBandArray(parsed.bandsB);
+    if (cleanB.length > 0) result.bandsB = cleanB;
+
+    return result;
   } catch {
     return {};
   }
 }
+
+// Extreme telephone/band-pass curve used by "Test If EQ Works" so the user hears
+// an immediate, unmistakable difference if Equalizer APO is active on their device.
+const AUDIBLE_TEST_BANDS: EqBand[] = makeBandsFromGains([
+  -15, -15, -12, -4, 4, 8, 4, -8, -15, -15,
+]);
 
 export default function App() {
   const initialPreset =
@@ -76,9 +202,6 @@ export default function App() {
   const [masterEnabled, setMasterEnabled] = useState<boolean>(saved.masterEnabled ?? true);
   const [autoPreamp, setAutoPreamp] = useState<boolean>(saved.autoPreamp ?? true);
   const [manualPreamp, setManualPreamp] = useState<number>(saved.manualPreamp ?? 0);
-  const [activePresetId, setActivePresetId] = useState<string>(
-    saved.activePresetId ?? initialPreset.id
-  );
   const [selectedDeviceSelector, setSelectedDeviceSelector] = useState<string>(
     saved.selectedDeviceSelector ?? 'all'
   );
@@ -87,13 +210,17 @@ export default function App() {
     saved.favorites ?? ['h9ii-harman-xm6-fix', 'h9ii-fps-valorant', 'h9ii-music-hifi']
   );
 
-  // A/B instant comparison slots
-  const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
+  // A/B instant comparison slots with independent preset IDs & curves
+  const [activeSlot, setActiveSlot] = useState<'A' | 'B'>(saved.activeSlot ?? 'A');
+  const [presetIdA, setPresetIdA] = useState<string>(saved.presetIdA ?? initialPreset.id);
+  const [presetIdB, setPresetIdB] = useState<string>(saved.presetIdB ?? 'music-flat-reference');
   const [bandsA, setBandsA] = useState<EqBand[]>(
     saved.bands && saved.bands.length > 0 ? saved.bands : initialPreset.bands
   );
   const [bandsB, setBandsB] = useState<EqBand[]>(() =>
-    makeBandsFromGains([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    saved.bandsB && saved.bandsB.length > 0
+      ? saved.bandsB
+      : makeBandsFromGains([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
   );
 
   const [selectedBandId, setSelectedBandId] = useState<string | null>(null);
@@ -104,16 +231,35 @@ export default function App() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [saveSubtitle, setSaveSubtitle] = useState('');
+  const [eqTestActive, setEqTestActive] = useState(false);
 
-  // Live audio audition state
+  // Live audio audition state & concurrency refs
   const auditionRef = useRef<AuditionEngine | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const refreshInFlightRef = useRef<boolean>(false);
+  const refreshQueuedRef = useRef<{ queued: boolean; autoConnect: boolean }>({
+    queued: false,
+    autoConnect: false,
+  });
+  const syncSeqRef = useRef<number>(0);
+  const auditionSeqRef = useRef<number>(0);
+
   const [auditionMode, setAuditionMode] = useState<'off' | 'pink' | 'chord' | 'file'>('off');
   const [auditionVol, setAuditionVol] = useState<number>(0.25);
 
   const allPresets = useMemo(
     () => [...BUILT_IN_PRESETS, ...customPresets],
     [customPresets]
+  );
+
+  const activePresetId = activeSlot === 'A' ? presetIdA : presetIdB;
+  const setActivePresetId = useCallback(
+    (id: string) => {
+      if (activeSlot === 'A') setPresetIdA(id);
+      else setPresetIdB(id);
+    },
+    [activeSlot]
   );
 
   const activePreset = useMemo(
@@ -130,85 +276,146 @@ export default function App() {
     [activeSlot]
   );
 
+  const effectiveBands = eqTestActive ? AUDIBLE_TEST_BANDS : currentBands;
+  const effectiveEnabled = eqTestActive ? true : masterEnabled;
+
   const effectivePreampDb = useMemo(
-    () => (autoPreamp ? computeAutoPreampDb(currentBands) : manualPreamp),
-    [autoPreamp, currentBands, manualPreamp]
+    () => (autoPreamp ? computeAutoPreampDb(effectiveBands) : manualPreamp),
+    [autoPreamp, effectiveBands, manualPreamp]
   );
 
   const apoConfigText = useMemo(
     () =>
       generateApoConfig({
-        enabled: masterEnabled,
+        enabled: effectiveEnabled,
         preampDb: manualPreamp,
         autoPreamp,
         deviceSelector: selectedDeviceSelector,
-        presetName: activePreset?.name ?? 'Custom',
-        bands: currentBands,
+        presetName: eqTestActive ? 'EQzer Audible Verification Test' : (activePreset?.name ?? 'Custom'),
+        bands: effectiveBands,
       }),
-    [masterEnabled, manualPreamp, autoPreamp, selectedDeviceSelector, activePreset, currentBands]
+    [
+      effectiveEnabled,
+      manualPreamp,
+      autoPreamp,
+      selectedDeviceSelector,
+      eqTestActive,
+      activePreset?.name,
+      effectiveBands,
+    ]
   );
 
   const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setSyncToast(msg);
-    window.setTimeout(() => setSyncToast((curr) => (curr === msg ? null : curr)), 2200);
+    toastTimerRef.current = window.setTimeout(() => {
+      setSyncToast(null);
+      toastTimerRef.current = null;
+    }, 2400);
   }, []);
 
   const latestSyncRef = useRef({
     apoConfigText,
-    masterEnabled,
+    effectiveEnabled,
     presetName: activePreset?.name ?? 'Custom',
   });
   latestSyncRef.current = {
     apoConfigText,
-    masterEnabled,
-    presetName: activePreset?.name ?? 'Custom',
+    effectiveEnabled,
+    presetName: eqTestActive ? 'EQzer Audible Verification Test' : (activePreset?.name ?? 'Custom'),
   };
 
-  // Load APO status, auto-connect safely if Equalizer APO is installed, and immediately sync eqzer.txt
-  const refreshApoStatus = useCallback(() => {
-    void getApoStatus().then(async (status) => {
-      const { apoConfigText: cfg, masterEnabled: en, presetName } = latestSyncRef.current;
-      if (status.installed && !status.hooked) {
-        const hookRes = await installApoInclude();
-        if (hookRes.ok) {
-          const updated = await getApoStatus();
-          setApoStatus(updated);
-          const syncRes = await applyApoConfig(cfg, en, presetName);
-          setSyncError(syncRes.ok ? null : syncRes.message);
-          return;
+  // Load APO status, optionally auto-connect once on startup, and queue follow-up refreshes
+  const refreshApoStatus = useCallback((autoConnect = false) => {
+    if (refreshInFlightRef.current) {
+      refreshQueuedRef.current = {
+        queued: true,
+        autoConnect: refreshQueuedRef.current.autoConnect || autoConnect,
+      };
+      return;
+    }
+    refreshInFlightRef.current = true;
+
+    void (async () => {
+      try {
+        let status = await getApoStatus();
+        if (autoConnect && status.installed && !status.hooked && status.configWritable) {
+          const hookRes = await installApoInclude();
+          if (hookRes.ok) {
+            status = await getApoStatus();
+          } else {
+            setSyncError(hookRes.message);
+          }
+        }
+        setApoStatus(status);
+        if (status.installed && status.hooked) {
+          const seq = ++syncSeqRef.current;
+          const latest = latestSyncRef.current;
+          const syncRes = await applyApoConfig(
+            latest.apoConfigText,
+            latest.effectiveEnabled,
+            latest.presetName
+          );
+          if (seq === syncSeqRef.current) {
+            setSyncError(syncRes.ok ? null : syncRes.message);
+          }
         } else {
-          setSyncError(hookRes.message);
+          // Not installed or intentionally unhooked — clear any stale write error
+          setSyncError(null);
+        }
+      } catch (err) {
+        setSyncError(String(err));
+      } finally {
+        refreshInFlightRef.current = false;
+        if (refreshQueuedRef.current.queued) {
+          const nextAuto = refreshQueuedRef.current.autoConnect;
+          refreshQueuedRef.current = { queued: false, autoConnect: false };
+          refreshApoStatus(nextAuto);
         }
       }
-      setApoStatus(status);
-      if (status.installed && status.hooked) {
-        const syncRes = await applyApoConfig(cfg, en, presetName);
-        setSyncError(syncRes.ok ? null : syncRes.message);
-      }
-    });
+    })();
   }, []);
 
   useEffect(() => {
-    refreshApoStatus();
-    const onFocus = () => refreshApoStatus();
+    refreshApoStatus(true);
+    const onFocus = () => refreshApoStatus(false);
     window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('focus', onFocus);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
       auditionRef.current?.dispose();
+      auditionRef.current = null;
     };
   }, [refreshApoStatus]);
 
-  // Persist state locally
+  // Close Save Preset modal on Escape
+  useEffect(() => {
+    if (!saveModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSaveModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [saveModalOpen]);
+
+  // Persist state locally (including Slot B and per-slot preset IDs)
   useEffect(() => {
     const payload: PersistedState = {
       masterEnabled,
       autoPreamp,
       manualPreamp,
-      activePresetId,
+      activeSlot,
+      presetIdA,
+      presetIdB,
       selectedDeviceSelector,
       customPresets,
       favorites,
       bands: bandsA,
+      bandsB,
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -219,52 +426,90 @@ export default function App() {
     masterEnabled,
     autoPreamp,
     manualPreamp,
-    activePresetId,
+    activeSlot,
+    presetIdA,
+    presetIdB,
     selectedDeviceSelector,
     customPresets,
     favorites,
     bandsA,
+    bandsB,
   ]);
 
-  // Sync to Equalizer APO (via Tauri backend on Windows 11)
+  // Debounced, latest-wins sync to Equalizer APO (only when preview or installed & hooked!)
+  const canSyncApo =
+    apoStatus?.platform === 'web-preview' ||
+    Boolean(apoStatus?.installed && apoStatus?.hooked);
+
   useEffect(() => {
-    let cancelled = false;
-    void applyApoConfig(apoConfigText, masterEnabled, activePreset?.name ?? 'Custom').then(
-      (res) => {
-        if (cancelled) return;
-        setSyncError(res.ok ? null : res.message);
-      }
-    );
+    if (!canSyncApo) return;
+    const seq = ++syncSeqRef.current;
+    const presetLabel = eqTestActive
+      ? 'EQzer Audible Verification Test'
+      : (activePreset?.name ?? 'Custom');
+
+    const timer = window.setTimeout(() => {
+      void applyApoConfig(apoConfigText, effectiveEnabled, presetLabel)
+        .then((res) => {
+          if (seq !== syncSeqRef.current) return;
+          setSyncError(res.ok ? null : res.message);
+        })
+        .catch((err) => {
+          if (seq !== syncSeqRef.current) return;
+          setSyncError(String(err));
+        });
+    }, 45);
+
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [apoConfigText, masterEnabled, activePreset?.name]);
+  }, [canSyncApo, apoConfigText, effectiveEnabled, eqTestActive, activePreset?.name]);
 
   // Sync live audition audio engine
   useEffect(() => {
-    auditionRef.current?.update(currentBands, masterEnabled, manualPreamp, autoPreamp);
-  }, [currentBands, masterEnabled, manualPreamp, autoPreamp]);
+    auditionRef.current?.update(effectiveBands, effectiveEnabled, manualPreamp, autoPreamp);
+  }, [effectiveBands, effectiveEnabled, manualPreamp, autoPreamp]);
 
   const handleSelectPreset = (preset: EqPreset) => {
+    setEqTestActive(false);
     setActivePresetId(preset.id);
     setCurrentBands(() => preset.bands.map((b) => ({ ...b })));
+    if (typeof preset.autoPreamp === 'boolean') {
+      setAutoPreamp(preset.autoPreamp);
+    }
+    if (typeof preset.preamp === 'number' && Number.isFinite(preset.preamp)) {
+      setManualPreamp(clamp(preset.preamp, PREAMP_MIN_DB, PREAMP_MAX_DB));
+    }
     showToast(`Applied "${preset.name}"`);
   };
 
   const handleChangeGain = (id: string, gain: number) => {
+    if (eqTestActive) {
+      setEqTestActive(false);
+      showToast('Exited Audible EQ Test — adjust your curve now');
+      return;
+    }
     setActivePresetId('custom-live');
     setCurrentBands((prev) => prev.map((b) => (b.id === id ? { ...b, gain } : b)));
   };
 
   const handleToggleBand = (id: string) => {
+    if (eqTestActive) {
+      setEqTestActive(false);
+      showToast('Exited Audible EQ Test');
+      return;
+    }
+    setActivePresetId('custom-live');
     setCurrentBands((prev) =>
       prev.map((b) => (b.id === id ? { ...b, enabled: !b.enabled } : b))
     );
   };
 
   const handleResetFlat = () => {
+    setEqTestActive(false);
     setActivePresetId('music-flat-reference');
-    setCurrentBands((prev) => prev.map((b) => ({ ...b, gain: 0, enabled: true })));
+    setCurrentBands(() => makeBandsFromGains([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    setManualPreamp(0);
     showToast('Reset to Flat (0.0 dB)');
   };
 
@@ -278,6 +523,8 @@ export default function App() {
     e.preventDefault();
     const name = saveName.trim();
     if (!name) return;
+    // Always compute saved preamp from user's real curve (never AUDIBLE_TEST_BANDS)
+    const userPreamp = autoPreamp ? computeAutoPreampDb(currentBands) : manualPreamp;
     const newPreset: EqPreset = {
       id: `custom-${Date.now()}`,
       name,
@@ -285,7 +532,7 @@ export default function App() {
       category: 'custom',
       description: 'Saved from EQzer custom curve.',
       tags: ['Custom'],
-      preamp: effectivePreampDb,
+      preamp: userPreamp,
       autoPreamp,
       recommendedDevice: selectedDeviceSelector,
       bands: currentBands.map((b) => ({ ...b })),
@@ -303,26 +550,30 @@ export default function App() {
   const handleDeleteCustom = (id: string) => {
     setCustomPresets((prev) => prev.filter((p) => p.id !== id));
     setFavorites((prev) => prev.filter((f) => f !== id));
-    if (activePresetId === id) {
-      setActivePresetId(DEFAULT_PRESET_ID);
-    }
+    if (presetIdA === id) setPresetIdA('custom-live');
+    if (presetIdB === id) setPresetIdB('custom-live');
     showToast('Deleted custom preset');
   };
 
-  const handleImportApoText = (rawText: string) => {
+  const handleImportApoText = (rawText: string): boolean => {
     const parsed = parseApoConfig(rawText);
     if (parsed.bands.length === 0) {
-      showToast('No valid Filter lines found');
-      return;
+      return false;
     }
+    setEqTestActive(false);
     setCurrentBands(() => parsed.bands);
-    setManualPreamp(parsed.preampDb);
-    setAutoPreamp(false);
+    if (parsed.hasPreamp) {
+      setManualPreamp(parsed.preampDb);
+      setAutoPreamp(false);
+    } else {
+      setAutoPreamp(true);
+    }
     if (parsed.deviceSelector) {
-      setSelectedDeviceSelector(parsed.deviceSelector);
+      setSelectedDeviceSelector(normalizeDeviceSelector(parsed.deviceSelector));
     }
     setActivePresetId('custom-live');
     showToast(`Imported ${parsed.bands.length} filter bands`);
+    return true;
   };
 
   const ensureAudition = () => {
@@ -334,110 +585,173 @@ export default function App() {
   };
 
   const toggleAudition = (mode: 'pink' | 'chord') => {
-    const engine = ensureAudition();
-    if (auditionMode === mode) {
-      engine.stop();
-      setAuditionMode('off');
-    } else {
-      if (mode === 'pink') {
-        engine.startPinkNoise(currentBands, masterEnabled, manualPreamp, autoPreamp);
+    auditionSeqRef.current += 1;
+    try {
+      const engine = ensureAudition();
+      if (auditionMode === mode) {
+        engine.stop();
+        setAuditionMode('off');
       } else {
-        engine.startWarmChord(currentBands, masterEnabled, manualPreamp, autoPreamp);
+        if (mode === 'pink') {
+          engine.startPinkNoise(effectiveBands, effectiveEnabled, manualPreamp, autoPreamp);
+        } else {
+          engine.startWarmChord(effectiveBands, effectiveEnabled, manualPreamp, autoPreamp);
+        }
+        setAuditionMode(mode);
       }
-      setAuditionMode(mode);
+    } catch {
+      setAuditionMode('off');
+      showToast('Web Audio playback is unavailable in this environment');
     }
   };
 
-  const handleFileAudition = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileAudition = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const engine = ensureAudition();
-    engine.startFile(file, currentBands, masterEnabled, manualPreamp, autoPreamp);
-    setAuditionMode('file');
-    showToast(`Previewing ${file.name}`);
+    const seq = ++auditionSeqRef.current;
+    try {
+      const engine = ensureAudition();
+      const started = await engine.startFile(
+        file,
+        effectiveBands,
+        effectiveEnabled,
+        manualPreamp,
+        autoPreamp
+      );
+      if (seq !== auditionSeqRef.current) return;
+      if (started) {
+        setAuditionMode('file');
+        showToast(`Previewing ${file.name}`);
+      } else {
+        setAuditionMode('off');
+        showToast(`Could not play ${file.name}`);
+      }
+    } catch {
+      if (seq !== auditionSeqRef.current) return;
+      setAuditionMode('off');
+      showToast(`Could not play ${file.name}`);
+    }
   };
 
   const stopAudition = () => {
+    auditionSeqRef.current += 1;
     auditionRef.current?.stop();
     setAuditionMode('off');
   };
 
-  const handleCopyAToB = () => {
+  const handleCopySlot = () => {
+    setEqTestActive(false);
     if (activeSlot === 'A') {
       setBandsB(bandsA.map((b) => ({ ...b })));
+      setPresetIdB(presetIdA);
       showToast('Copied Slot A → B');
     } else {
       setBandsA(bandsB.map((b) => ({ ...b })));
+      setPresetIdA(presetIdB);
       showToast('Copied Slot B → A');
     }
   };
 
+  const handleToggleMaster = () => {
+    const next = !effectiveEnabled;
+    setEqTestActive(false);
+    setMasterEnabled(next);
+    showToast(next ? 'EQzer ON — Active' : 'EQzer OFF — Clean Bypass');
+  };
+
+  // Real detected Windows APO selectors + 'all' (normalized case-insensitively)
   const deviceOptions = useMemo(() => {
-    const base = ['all', 'INZONE H9 II', 'Speakers'];
-    const detected = apoStatus?.detectedDevices ?? [];
-    return Array.from(new Set([...base, ...detected, selectedDeviceSelector].filter(Boolean)));
+    const detected = (apoStatus?.detectedDevices ?? []).map(normalizeDeviceSelector);
+    return Array.from(
+      new Set(['all', ...detected, normalizeDeviceSelector(selectedDeviceSelector)].filter(Boolean))
+    );
   }, [apoStatus?.detectedDevices, selectedDeviceSelector]);
 
-  return (
-    <div className="min-h-screen bg-[#0a0d14] text-slate-100">
-      {/* Subtle studio ambient glow */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div
-          className={`absolute -top-40 left-1/4 h-[420px] w-[620px] rounded-full blur-[120px] transition-opacity duration-700 ${
-            masterEnabled ? 'bg-indigo-600/18 opacity-100' : 'bg-slate-600/10 opacity-40'
-          }`}
-        />
-        <div
-          className={`absolute right-0 bottom-0 h-[360px] w-[480px] rounded-full blur-[120px] transition-opacity duration-700 ${
-            masterEnabled ? 'bg-cyan-500/12 opacity-100' : 'bg-slate-700/10 opacity-30'
-          }`}
-        />
-      </div>
+  // Warn if user has a stale/mismatched device selector that matches zero active Windows devices
+  const deviceMismatch = useMemo(() => {
+    if (selectedDeviceSelector.toLowerCase() === 'all') return false;
+    const devices = apoStatus?.devices ?? [];
+    if (devices.length === 0) return false;
+    const needle = selectedDeviceSelector.toLowerCase();
+    return !devices.some(
+      (d) =>
+        (d.apoSelector && d.apoSelector.toLowerCase().includes(needle)) ||
+        d.name.toLowerCase().includes(needle) ||
+        d.connectionName.toLowerCase().includes(needle)
+    );
+  }, [selectedDeviceSelector, apoStatus?.devices]);
 
-      <div className="relative mx-auto flex max-w-[1440px] flex-col gap-4 p-4 lg:h-screen lg:p-5">
-        {/* TOP HEADER */}
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#111520]/85 px-4 py-3 backdrop-blur-xl">
-          {/* Brand */}
+  const apoWarningsCount =
+    (apoStatus?.warnings?.length ?? 0) + (syncError ? 1 : 0) + (deviceMismatch ? 1 : 0);
+  const apoHealthy = Boolean(
+    apoStatus?.installed &&
+      apoStatus?.hooked &&
+      apoStatus?.configWritable &&
+      apoWarningsCount === 0
+  );
+
+  return (
+    <div className="min-h-screen bg-[#eae6dc] text-[#181c19]">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 p-3 sm:p-4 lg:h-screen lg:overflow-hidden">
+        {/* TOP INSTRUMENT CONSOLE HEADER */}
+        <header className="panel-plate flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5">
+          {/* Brand & Model Plate */}
           <div className="flex items-center gap-3">
             <div
-              className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all ${
-                masterEnabled
-                  ? 'bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-lg shadow-indigo-500/30'
-                  : 'bg-slate-800 text-slate-400'
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                effectiveEnabled
+                  ? 'border-[#1f5c47] bg-[#1f5c47] text-[#f4f1ea]'
+                  : 'border-[#181c19]/20 bg-[#e1dcd0] text-[#4e5650]'
               }`}
             >
-              <SlidersHorizontal className="h-5 w-5" />
+              <SlidersHorizontal className="h-4 w-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-white">EQzer</h1>
-                <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                  Windows 11
+                <h1 className="text-sm font-bold tracking-tight text-[#181c19] sm:text-base">
+                  EQzer
+                </h1>
+                <span className="rounded border border-[#181c19]/15 bg-[#eae6dc] px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[#4e5650]">
+                  TYPE {effectiveBands.length}-B · WIN11
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">
-                Zero-hijack equalizer • Instant bypass • Sony INZONE H9 II tuned
+              <p className="hidden text-[11px] text-[#4e5650] sm:block">
+                Zero-hijack parametric equalizer · Direct APO bus
               </p>
             </div>
           </div>
 
-          {/* Center controls: Device Selector & A/B Compare */}
+          {/* Center Controls: Output Target, A/B Bus, Flat Reset */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Target Device */}
-            <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/25 px-3 py-1.5">
-              <Headphones className="h-3.5 w-3.5 text-cyan-300" />
-              <span className="text-[11px] text-slate-400">Target:</span>
+            <div
+              className={`panel-well flex items-center gap-2 rounded-lg px-2.5 py-1.5 ${
+                deviceMismatch ? 'border-[#c94624] bg-[#c94624]/10' : ''
+              }`}
+            >
+              <Headphones
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  deviceMismatch ? 'text-[#c94624]' : 'text-[#1f5c47]'
+                }`}
+              />
+              <span className="engraved-label hidden sm:inline">TARGET</span>
               <select
                 value={selectedDeviceSelector}
                 onChange={(e) => {
-                  setSelectedDeviceSelector(e.target.value);
-                  showToast(`Targeting "${e.target.value}"`);
+                  const normalized = normalizeDeviceSelector(e.target.value);
+                  setSelectedDeviceSelector(normalized);
+                  showToast(
+                    normalized === 'all'
+                      ? 'Targeting All Output Devices'
+                      : `Targeting "${normalized}"`
+                  );
                 }}
                 aria-label="Target audio device selector"
-                className="bg-transparent text-xs font-medium text-slate-100 outline-none"
+                className="max-w-[155px] truncate bg-transparent font-mono-num text-xs font-medium text-[#181c19] outline-none sm:max-w-[200px]"
               >
                 {deviceOptions.map((dev) => (
-                  <option key={dev} value={dev} className="bg-[#131824] text-slate-100">
+                  <option key={dev} value={dev} className="bg-[#f4f1ea] text-[#181c19]">
                     {dev === 'all' ? 'All Output Devices' : dev}
                   </option>
                 ))}
@@ -445,16 +759,20 @@ export default function App() {
             </div>
 
             {/* A/B Instant Switch */}
-            <div className="flex items-center rounded-xl border border-white/[0.08] bg-black/25 p-1">
+            <div className="panel-well flex items-center rounded-lg p-0.5">
               {(['A', 'B'] as const).map((slot) => (
                 <button
                   key={slot}
                   type="button"
-                  onClick={() => setActiveSlot(slot)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  aria-pressed={activeSlot === slot}
+                  onClick={() => {
+                    setEqTestActive(false);
+                    setActiveSlot(slot);
+                  }}
+                  className={`rounded-md px-2.5 py-1 font-mono-num text-xs font-semibold transition ${
                     activeSlot === slot
-                      ? 'bg-indigo-500 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-[#181c19] text-[#f4f1ea]'
+                      : 'text-[#4e5650] hover:text-[#181c19]'
                   }`}
                 >
                   {slot}
@@ -462,166 +780,226 @@ export default function App() {
               ))}
               <button
                 type="button"
-                onClick={handleCopyAToB}
+                onClick={handleCopySlot}
                 title="Copy current slot to the other slot"
-                className="ml-1 rounded-lg px-2 py-1 text-slate-400 transition hover:bg-white/10 hover:text-slate-200"
+                aria-label="Copy current slot to the other slot"
+                className="ml-0.5 rounded-md px-2 py-1 text-[#4e5650] transition hover:bg-[#181c19]/10 hover:text-[#181c19]"
               >
                 <Copy className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            {/* Reset */}
+            {/* Flat Reset */}
             <button
               type="button"
               onClick={handleResetFlat}
-              title="Reset all bands to 0 dB"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-black/25 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.08] hover:text-white"
+              title="Reset all bands to 0.0 dB"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#181c19]/18 bg-[#f4f1ea] px-2.5 py-1.5 text-xs font-medium text-[#181c19] transition hover:border-[#181c19]/40 hover:bg-[#eae6dc]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Flat
             </button>
           </div>
 
-          {/* Right: Setup Badge + HERO MASTER ON/OFF */}
-          <div className="flex items-center gap-2.5">
+          {/* Right: Diagnostics/Setup Badge + Tactile Hardware Power Switch */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setSetupOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                apoStatus?.hooked
-                  ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
-                  : 'border-white/[0.1] bg-white/[0.04] text-slate-200 hover:bg-white/[0.1]'
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                apoWarningsCount > 0
+                  ? 'border-[#c94624]/45 bg-[#c94624]/12 text-[#9c3216] hover:bg-[#c94624]/20'
+                  : apoHealthy
+                    ? 'border-[#1f5c47]/40 bg-[#1f5c47]/12 text-[#164535] hover:bg-[#1f5c47]/20'
+                    : 'border-[#181c19]/20 bg-[#eae6dc] text-[#181c19] hover:bg-[#e1dcd0]'
               }`}
             >
-              <ShieldCheck className="h-4 w-4" />
-              {apoStatus?.hooked ? 'APO Connected' : 'Setup / Export'}
+              {apoWarningsCount > 0 ? (
+                <AlertTriangle className="h-3.5 w-3.5 text-[#c94624]" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-[#1f5c47]" />
+              )}
+              {apoWarningsCount > 0
+                ? `Fix Setup (${apoWarningsCount})`
+                : apoHealthy
+                  ? 'APO Active'
+                  : 'Setup / Diagnostics'}
             </button>
 
             <button
               type="button"
-              onClick={() => {
-                setMasterEnabled((prev) => {
-                  const next = !prev;
-                  showToast(next ? 'EQzer ON — Active' : 'EQzer OFF — Clean Bypass');
-                  return next;
-                });
-              }}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold tracking-wide uppercase transition-all ${
-                masterEnabled
-                  ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/25 hover:brightness-110'
-                  : 'border border-white/15 bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+              aria-pressed={effectiveEnabled}
+              onClick={handleToggleMaster}
+              className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-1.5 font-mono-num text-xs font-bold tracking-wider uppercase transition ${
+                effectiveEnabled
+                  ? 'border-[#181c19] bg-[#181c19] text-[#f4f1ea] hover:bg-[#2a312d]'
+                  : 'border-[#181c19]/25 bg-[#e1dcd0] text-[#4e5650] hover:bg-[#d8d2c3]'
               }`}
             >
-              <Power className="h-4 w-4" />
-              {masterEnabled ? 'EQ ON' : 'EQ OFF'}
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  effectiveEnabled ? 'bg-[#6be5a6]' : 'bg-[#c94624]'
+                }`}
+              />
+              <Power className="h-3.5 w-3.5" />
+              {effectiveEnabled ? 'EQ ON' : 'BYPASS'}
             </button>
           </div>
         </header>
 
+        {/* Actionable Warning Strip if Device Mismatch, Sync Error, or EQ Test */}
+        {(deviceMismatch || syncError || eqTestActive) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#c94624]/40 bg-[#c94624]/10 px-3.5 py-2 text-xs text-[#8f2d14]">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[#c94624]" />
+              <span className="truncate font-medium">
+                {eqTestActive
+                  ? 'Audible EQ Verification Test is active (-15 dB telephone filter). Can you hear the difference?'
+                  : deviceMismatch
+                    ? `Target "${selectedDeviceSelector}" does not match any active Windows playback device — switch to "All Output Devices".`
+                    : syncError}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {eqTestActive && (
+                <button
+                  type="button"
+                  onClick={() => setEqTestActive(false)}
+                  className="rounded bg-[#c94624] px-2.5 py-1 text-[11px] font-semibold text-[#f4f1ea] hover:bg-[#a8381b]"
+                >
+                  Stop Test
+                </button>
+              )}
+              {deviceMismatch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDeviceSelector('all');
+                    showToast('Switched to All Output Devices');
+                  }}
+                  className="rounded bg-[#c94624] px-2.5 py-1 text-[11px] font-semibold text-[#f4f1ea] hover:bg-[#a8381b]"
+                >
+                  Switch to All Devices
+                </button>
+              )}
+              {syncError && !eqTestActive && (
+                <button
+                  type="button"
+                  onClick={() => setSetupOpen(true)}
+                  className="rounded bg-[#181c19] px-2.5 py-1 text-[11px] font-semibold text-[#f4f1ea] hover:bg-[#1f5c47]"
+                >
+                  Open Diagnostics
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* MAIN CONTENT GRID */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[1fr_340px]">
-          {/* Left Stage: Active Preset Info + Graph + 10-Band Sliders + Bottom Controls */}
-          <main className="flex min-h-0 flex-col gap-3.5">
-            {/* Active Preset Banner */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.07] bg-[#111520]/70 px-4 py-2.5">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-semibold text-white">
-                    {activePreset?.name ?? 'Custom Tuning'}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_310px] xl:grid-cols-[minmax(0,1fr)_340px]">
+          {/* Left Instrument Stage */}
+          <main className="flex min-h-0 min-w-0 flex-col gap-3 lg:overflow-y-auto lg:pr-0.5">
+            {/* Active Preset Strip — wraps cleanly on 390px mobile so title never collapses */}
+            <div className="panel-plate flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="shrink-0 whitespace-nowrap rounded border border-[#181c19]/15 bg-[#eae6dc] px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[#181c19]">
+                    SLOT {activeSlot}
                   </span>
-                  {activePreset?.category === 'inzone-h9-ii' && (
-                    <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 ring-1 ring-cyan-400/30">
-                      Sony INZONE H9 II
+                  <span className="min-w-0 truncate text-sm font-bold text-[#181c19]">
+                    {eqTestActive
+                      ? 'Audible Verification Test'
+                      : (activePreset?.name ?? 'Custom Tuning')}
+                  </span>
+                  {!eqTestActive && activePreset?.category === 'inzone-h9-ii' && (
+                    <span className="shrink-0 whitespace-nowrap rounded bg-[#1f5c47]/15 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[#1f5c47]">
+                      SONY INZONE H9 II
                     </span>
                   )}
                 </div>
-                <p className="truncate text-xs text-slate-400">
-                  {activePreset?.description ?? 'Custom user adjustment active.'}
+                <p className="mt-0.5 truncate text-xs text-[#4e5650]">
+                  {eqTestActive
+                    ? 'Temporary extreme curve to confirm Equalizer APO is processing your Windows audio.'
+                    : (activePreset?.description ?? 'Custom user adjustment active.')}
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                {syncError && (
-                  <button
-                    type="button"
-                    onClick={() => setSetupOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-medium text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30"
-                    title={syncError}
-                  >
-                    Sync warning — click Setup
-                  </button>
-                )}
-                {syncToast && (
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/20 px-3 py-1 text-xs font-medium text-indigo-100 ring-1 ring-indigo-400/30">
-                    <Check className="h-3.5 w-3.5 text-cyan-300" />
-                    {syncToast}
-                  </div>
-                )}
-              </div>
+              {syncToast && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#1f5c47]/35 bg-[#1f5c47]/12 px-2.5 py-1 font-mono-num text-[11px] font-medium text-[#164535]"
+                >
+                  <Check className="h-3.5 w-3.5 text-[#1f5c47]" />
+                  {syncToast}
+                </div>
+              )}
             </div>
 
-            {/* Interactive SVG Response Curve */}
+            {/* Recessed Optical Frequency Response Screen */}
             <EqGraph
-              bands={currentBands}
-              enabled={masterEnabled}
+              bands={effectiveBands}
+              enabled={effectiveEnabled}
               preampDb={effectivePreampDb}
               selectedBandId={selectedBandId}
               onSelectBand={setSelectedBandId}
               onChangeBandGain={handleChangeGain}
             />
 
-            {/* 10-Band Sliders */}
+            {/* Calibrated Band Fader Bank */}
             <BandSliders
-              bands={currentBands}
-              enabled={masterEnabled}
+              bands={effectiveBands}
+              enabled={effectiveEnabled}
               selectedBandId={selectedBandId}
               onSelectBand={setSelectedBandId}
               onChangeGain={handleChangeGain}
               onToggleBand={handleToggleBand}
             />
 
-            {/* Bottom Utility Bar: Auto-Preamp + Live Web Audio Audition */}
-            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#111520]/80 px-4 py-3 backdrop-blur-md">
+            {/* Bottom Utility Bar: Headroom + Built-in Signal Generator */}
+            <div className="panel-plate mt-auto flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5">
               {/* Preamp & Anti-clipping */}
               <div className="flex flex-wrap items-center gap-3">
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#181c19]">
                   <input
                     type="checkbox"
                     checked={autoPreamp}
                     onChange={(e) => setAutoPreamp(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-cyan-400"
+                    className="h-3.5 w-3.5 accent-[#1f5c47]"
                   />
                   Auto-Headroom
                 </label>
 
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-400">Preamp</span>
+                  <span className="engraved-label">PREAMP</span>
                   <input
                     type="range"
-                    min={-15}
-                    max={6}
+                    aria-label="Manual preamp gain"
+                    min={PREAMP_MIN_DB}
+                    max={PREAMP_MAX_DB}
                     step={0.5}
                     disabled={autoPreamp}
-                    value={effectivePreampDb}
+                    value={clamp(effectivePreampDb, PREAMP_MIN_DB, PREAMP_MAX_DB)}
                     onChange={(e) => setManualPreamp(parseFloat(e.target.value))}
                     className="eq-range w-24 disabled:opacity-40"
                   />
-                  <span className="w-16 font-mono-num text-xs text-cyan-300">
+                  <span className="w-16 font-mono-num text-xs font-semibold text-[#1f5c47]">
                     {formatDb(effectivePreampDb)}
                   </span>
                 </div>
               </div>
 
-              {/* Live Audition Preview */}
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="mr-1 text-[11px] font-medium text-slate-400">Preview:</span>
+              {/* Built-in Signal Generator / Audition */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="engraved-label mr-1">SIGNAL GEN</span>
                 <button
                   type="button"
+                  aria-pressed={auditionMode === 'chord'}
                   onClick={() => toggleAudition('chord')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
                     auditionMode === 'chord'
-                      ? 'bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/50'
-                      : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+                      ? 'border-[#1f5c47] bg-[#1f5c47] text-[#f4f1ea]'
+                      : 'border-[#181c19]/15 bg-[#eae6dc] text-[#181c19] hover:border-[#181c19]/35'
                   }`}
                 >
                   {auditionMode === 'chord' ? (
@@ -633,11 +1011,12 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={auditionMode === 'pink'}
                   onClick={() => toggleAudition('pink')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
                     auditionMode === 'pink'
-                      ? 'bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/50'
-                      : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+                      ? 'border-[#1f5c47] bg-[#1f5c47] text-[#f4f1ea]'
+                      : 'border-[#181c19]/15 bg-[#eae6dc] text-[#181c19] hover:border-[#181c19]/35'
                   }`}
                 >
                   {auditionMode === 'pink' ? (
@@ -649,11 +1028,12 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={auditionMode === 'file'}
                   onClick={() => fileInputRef.current?.click()}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
                     auditionMode === 'file'
-                      ? 'bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/50'
-                      : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+                      ? 'border-[#1f5c47] bg-[#1f5c47] text-[#f4f1ea]'
+                      : 'border-[#181c19]/15 bg-[#eae6dc] text-[#181c19] hover:border-[#181c19]/35'
                   }`}
                 >
                   <Upload className="h-3 w-3" />
@@ -663,14 +1043,15 @@ export default function App() {
                   ref={fileInputRef}
                   type="file"
                   accept="audio/*"
-                  onChange={handleFileAudition}
+                  onChange={(e) => void handleFileAudition(e)}
                   className="hidden"
                 />
                 {auditionMode !== 'off' && (
                   <>
-                    <Volume2 className="ml-1 h-3.5 w-3.5 text-slate-400" />
+                    <Volume2 className="ml-1 h-3.5 w-3.5 text-[#4e5650]" />
                     <input
                       type="range"
+                      aria-label="Preview volume"
                       min={0}
                       max={1}
                       step={0.02}
@@ -685,7 +1066,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={stopAudition}
-                      className="rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/25"
+                      className="rounded-md border border-[#c94624]/35 bg-[#c94624]/12 px-2 py-1 text-[11px] font-semibold text-[#9c3216] hover:bg-[#c94624]/20"
                     >
                       Stop
                     </button>
@@ -695,8 +1076,8 @@ export default function App() {
             </div>
           </main>
 
-          {/* Right Sidebar: Curated Presets */}
-          <div className="min-h-[420px] lg:min-h-0">
+          {/* Right Sidebar: Preset Bank */}
+          <div className="h-[480px] sm:h-[520px] lg:h-auto lg:min-h-0">
             <PresetLibrary
               presets={allPresets}
               activePresetId={activePresetId}
@@ -712,36 +1093,59 @@ export default function App() {
 
       {/* Save Custom Preset Modal */}
       {saveModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141916]/65 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSaveModalOpen(false);
+          }}
+        >
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="save-preset-title"
             onSubmit={handleSaveCustomPreset}
-            className="w-full max-w-sm rounded-2xl border border-white/[0.1] bg-[#131824] p-5 shadow-2xl"
+            className="panel-plate w-full max-w-sm rounded-xl p-5"
           >
-            <h3 className="text-sm font-semibold text-white">Save Custom Preset</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Store your current 10-band curve in My Presets.
+            <p className="engraved-label">USER BANK</p>
+            <h3 id="save-preset-title" className="mt-0.5 text-sm font-bold text-[#181c19]">
+              Save Custom Preset
+            </h3>
+            <p className="mt-1 text-xs text-[#4e5650]">
+              Store your current Slot {activeSlot} curve in Custom presets.
             </p>
             <div className="mt-4 space-y-3">
               <div>
-                <label className="mb-1 block text-xs text-slate-300">Preset Name</label>
+                <label
+                  htmlFor="save-preset-name"
+                  className="mb-1 block text-xs font-medium text-[#181c19]"
+                >
+                  Preset Name
+                </label>
                 <input
+                  id="save-preset-name"
                   type="text"
                   required
                   autoFocus
                   value={saveName}
                   onChange={(e) => setSaveName(e.target.value)}
                   placeholder="e.g. My H9 II CS2"
-                  className="w-full rounded-xl border border-white/[0.1] bg-black/30 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-400"
+                  className="panel-well w-full rounded-lg px-3 py-2 text-xs text-[#181c19] placeholder-[#727a74] outline-none focus:border-[#1f5c47]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-300">Subtitle (optional)</label>
+                <label
+                  htmlFor="save-preset-subtitle"
+                  className="mb-1 block text-xs font-medium text-[#181c19]"
+                >
+                  Subtitle (optional)
+                </label>
                 <input
+                  id="save-preset-subtitle"
                   type="text"
                   value={saveSubtitle}
                   onChange={(e) => setSaveSubtitle(e.target.value)}
                   placeholder="e.g. Crisp footsteps + warm bass"
-                  className="w-full rounded-xl border border-white/[0.1] bg-black/30 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-400"
+                  className="panel-well w-full rounded-lg px-3 py-2 text-xs text-[#181c19] placeholder-[#727a74] outline-none focus:border-[#1f5c47]"
                 />
               </div>
             </div>
@@ -749,13 +1153,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSaveModalOpen(false)}
-                className="rounded-lg bg-white/[0.06] px-3 py-1.5 text-xs text-slate-300 hover:bg-white/[0.12]"
+                className="rounded-md border border-[#181c19]/18 bg-[#eae6dc] px-3 py-1.5 text-xs font-medium text-[#181c19] hover:bg-[#e1dcd0]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400"
+                className="rounded-md bg-[#1f5c47] px-3 py-1.5 text-xs font-semibold text-[#f4f1ea] hover:bg-[#174736]"
               >
                 Save Preset
               </button>
@@ -764,14 +1168,28 @@ export default function App() {
         </div>
       )}
 
-      {/* Setup / Zero-Hijack Equalizer APO Modal */}
+      {/* Setup / Zero-Hijack Equalizer APO Diagnostics Modal */}
       <SetupModal
         isOpen={setupOpen}
         onClose={() => setSetupOpen(false)}
         apoStatus={apoStatus}
+        syncError={syncError}
+        deviceMismatch={deviceMismatch}
+        selectedDeviceSelector={selectedDeviceSelector}
+        onSelectDevice={(dev) => {
+          const normalized = normalizeDeviceSelector(dev);
+          setSelectedDeviceSelector(normalized);
+          showToast(
+            normalized === 'all'
+              ? 'Targeting All Output Devices'
+              : `Targeting "${normalized}"`
+          );
+        }}
         onRefreshStatus={refreshApoStatus}
         apoConfigText={apoConfigText}
         onImportApoText={handleImportApoText}
+        eqTestActive={eqTestActive}
+        onToggleEqTest={() => setEqTestActive((v) => !v)}
       />
     </div>
   );

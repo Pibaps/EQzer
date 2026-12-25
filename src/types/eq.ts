@@ -42,15 +42,36 @@ export interface AudioDevice {
   isDefault?: boolean;
 }
 
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  connectionName: string;
+  apoSelector: string;
+  apoInstalled: boolean;
+  apoMode: string;
+  enhancementsDisabled: boolean;
+  isActive: boolean;
+}
+
 export interface ApoStatus {
   installed: boolean;
+  installPath: string;
   configPath: string;
+  mainConfigPath: string;
+  configWritable: boolean;
   eqzerIncludeActive: boolean;
   hooked: boolean;
+  hasDeviceSelector: boolean;
+  apoActiveDeviceCount: number;
+  devices: AudioDeviceInfo[];
   detectedDevices: string[];
+  warnings: string[];
   platform: 'windows' | 'web-preview';
   message: string;
 }
+
+export const PREAMP_MIN_DB = -18;
+export const PREAMP_MAX_DB = 6;
 
 export interface EqState {
   masterEnabled: boolean;

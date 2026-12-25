@@ -3,7 +3,6 @@ name: Build Windows 11 App
 on:
   workflow_dispatch:
   push:
-    branches: [main]
     tags:
       - 'v*'
 
@@ -22,16 +21,20 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - name: Bundle native Windows audio engine (Equalizer APO)
+      - name: Bundle native Windows audio engine (Equalizer APO x64)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "src-tauri/resources" | Out-Null
           $out = "src-tauri/resources/EqualizerAPO-Setup.exe"
-          curl.exe -L --fail --retry 3 -A "Wget/1.21" "https://sourceforge.net/projects/equalizerapo/files/latest/download" -o $out
+          curl.exe -L --fail --retry 3 -A "Wget/1.21" "https://sourceforge.net/projects/equalizerapo/files/1.4.2/EqualizerAPO-x64-1.4.2.exe/download" -o $out
           $size = (Get-Item $out).Length
           Write-Host "Bundled EqualizerAPO-Setup.exe size: $size bytes"
           if ($size -lt 1000000) {
             throw "Downloaded EqualizerAPO-Setup.exe is unexpectedly small ($size bytes)"
+          }
+          $header = [System.IO.File]::ReadAllBytes($out)[0..1]
+          if ($header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
+            throw "Downloaded EqualizerAPO-Setup.exe is not a valid Windows PE executable (missing MZ header)"
           }
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -43,9 +46,9 @@ jobs:
             ## EQzer v__VERSION__ — Windows 11 All-in-One Installer (.exe)
 
             Téléchargez **`EQzer___VERSION___x64-setup.exe`** ci-dessous : **tout est inclus dedans**.
-            - **Moteur audio natif Windows 11 embarqué** (zéro site externe, zéro `winget`).
+            - **Moteur audio natif Windows 11 embarqué** (Equalizer APO x64 1.4.2, zéro site externe, zéro `winget`).
             - **Zéro-hijack** : aucun périphérique virtuel, votre son Windows reste 100 % intact.
-            - **32 presets inclus** dont **8 profils Sony INZONE H9 II**.
-            - **Bouton Select Devices** intégré pour cocher/décocher vos casques et haut-parleurs en 1 clic.
+            - **76 presets inclus** dont **16 profils Sony INZONE H9 II**.
+            - **Diagnostics Windows 11 & réparation en 1 clic** : Device Selector, redémarrage service audio sans reboot, permissions dossier, et test audible EQ intégré.
           releaseDraft: false
           prerelease: false

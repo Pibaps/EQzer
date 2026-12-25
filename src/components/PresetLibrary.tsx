@@ -10,6 +10,7 @@ import {
   Speaker,
   Sparkles,
   Bookmark,
+  X,
 } from 'lucide-react';
 import { CATEGORY_META, EqPreset, PresetCategory } from '../types/eq';
 
@@ -35,21 +36,22 @@ const CATEGORY_ORDER: (PresetCategory | 'all' | 'favorites')[] = [
 ];
 
 function CategoryIcon({ cat }: { cat: PresetCategory | 'all' | 'favorites' }) {
+  const cls = 'h-3 w-3 shrink-0 opacity-85';
   switch (cat) {
     case 'inzone-h9-ii':
-      return <Headphones className="h-3.5 w-3.5 text-cyan-300" />;
+      return <Headphones className={cls} />;
     case 'favorites':
-      return <Star className="h-3.5 w-3.5 text-amber-300" />;
+      return <Star className={cls} />;
     case 'gaming':
-      return <Gamepad2 className="h-3.5 w-3.5 text-indigo-300" />;
+      return <Gamepad2 className={cls} />;
     case 'music':
-      return <Music2 className="h-3.5 w-3.5 text-pink-300" />;
+      return <Music2 className={cls} />;
     case 'hardware':
-      return <Speaker className="h-3.5 w-3.5 text-emerald-300" />;
+      return <Speaker className={cls} />;
     case 'utility':
-      return <Sparkles className="h-3.5 w-3.5 text-violet-300" />;
+      return <Sparkles className={cls} />;
     case 'custom':
-      return <Bookmark className="h-3.5 w-3.5 text-sky-300" />;
+      return <Bookmark className={cls} />;
     default:
       return null;
   }
@@ -80,37 +82,42 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
     return counts;
   }, [presets, favorites]);
 
+  const trimmedQuery = query.trim();
+  const isSearchingAll = trimmedQuery.length > 0 && selectedCat !== 'all';
+
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = trimmedQuery.toLowerCase();
     return presets.filter((p) => {
-      if (selectedCat === 'favorites' && !favorites.includes(p.id)) return false;
-      if (selectedCat !== 'all' && selectedCat !== 'favorites' && p.category !== selectedCat) {
-        return false;
+      if (!q) {
+        if (selectedCat === 'favorites' && !favorites.includes(p.id)) return false;
+        if (selectedCat !== 'all' && selectedCat !== 'favorites' && p.category !== selectedCat) {
+          return false;
+        }
+        return true;
       }
-      if (!q) return true;
       return (
-        p.name.toLowerCase().includes(q) ||
-        p.subtitle.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.tags.some((t) => t.toLowerCase().includes(q))
+        (p.name ?? '').toLowerCase().includes(q) ||
+        (p.subtitle ?? '').toLowerCase().includes(q) ||
+        (p.description ?? '').toLowerCase().includes(q) ||
+        (Array.isArray(p.tags) && p.tags.some((t) => (t ?? '').toLowerCase().includes(q)))
       );
     });
-  }, [presets, selectedCat, favorites, query]);
+  }, [presets, selectedCat, favorites, trimmedQuery]);
 
   return (
-    <aside className="flex h-full flex-col rounded-2xl border border-white/[0.07] bg-[#111520]/85 backdrop-blur-md">
+    <aside className="panel-plate flex h-full flex-col overflow-hidden rounded-xl">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3.5">
+      <div className="flex items-center justify-between border-b border-[#181c19]/12 bg-[#eae6dc]/65 px-4 py-3">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">Preset Library</h2>
-          <p className="text-[11px] text-slate-400">
-            {presets.length} acoustic profiles • {categoryCounts['inzone-h9-ii'] ?? 0} Sony INZONE H9 II
+          <h2 className="engraved-label">PRESET BANK</h2>
+          <p className="font-mono-num mt-0.5 text-[11px] text-[#4e5650]">
+            {presets.length} profiles · {categoryCounts['inzone-h9-ii'] ?? 0} H9 II
           </p>
         </div>
         <button
           type="button"
           onClick={onOpenSaveModal}
-          className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/20 px-2.5 py-1.5 text-xs font-medium text-indigo-200 ring-1 ring-indigo-400/30 transition hover:bg-indigo-500/30"
+          className="inline-flex items-center gap-1 rounded-md border border-[#181c19]/20 bg-[#eae6dc] px-2.5 py-1.5 text-xs font-medium text-[#181c19] transition hover:border-[#1f5c47] hover:bg-[#1f5c47] hover:text-[#f4f1ea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40"
         >
           <Plus className="h-3.5 w-3.5" />
           Save
@@ -120,19 +127,37 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
       {/* Search */}
       <div className="px-3 pt-3">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#727a74]" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search 76+ presets (H9 II, Valorant, CS2, XM6, rap...)"
-            className="w-full rounded-xl border border-white/[0.08] bg-black/25 py-2 pr-3 pl-9 text-xs text-slate-100 placeholder-slate-500 outline-none transition focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-500/20"
+            aria-label="Search presets"
+            placeholder="Filter bank (H9 II, Valorant, CS2, XM6...)"
+            className="panel-well w-full rounded-lg py-1.5 pr-8 pl-8 text-xs text-[#181c19] placeholder-[#727a74] outline-none transition focus:border-[#1f5c47]"
           />
+          {query.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 text-[#727a74] transition hover:bg-[#181c19]/10 hover:text-[#181c19] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
         </div>
+        {isSearchingAll && (
+          <div className="mt-1.5 px-0.5">
+            <span className="font-mono-num inline-flex items-center rounded bg-[#1f5c47]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#1f5c47]">
+              Searching all {presets.length} presets
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Category Pills */}
-      <div className="flex flex-wrap gap-1.5 px-3 py-3">
+      {/* Category Index Tabs */}
+      <div className="flex flex-wrap gap-1.5 border-b border-[#181c19]/10 px-3 py-2.5">
         {CATEGORY_ORDER.map((cat) => {
           const isActive = selectedCat === cat;
           const count = categoryCounts[cat] ?? 0;
@@ -146,27 +171,28 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
             <button
               key={cat}
               type="button"
+              aria-pressed={isActive}
               onClick={() => setSelectedCat(cat)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40 ${
                 isActive
                   ? cat === 'inzone-h9-ii'
-                    ? 'bg-cyan-500/20 text-cyan-100 ring-1 ring-cyan-400/50'
-                    : 'bg-indigo-500/25 text-indigo-100 ring-1 ring-indigo-400/50'
-                  : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200'
+                    ? 'border-[#1f5c47] bg-[#1f5c47] text-[#f4f1ea]'
+                    : 'border-[#181c19] bg-[#181c19] text-[#f4f1ea]'
+                  : 'border-[#181c19]/12 bg-[#eae6dc] text-[#4e5650] hover:border-[#181c19]/25 hover:bg-[#e1dcd0] hover:text-[#181c19]'
               }`}
             >
               <CategoryIcon cat={cat} />
               <span>{label}</span>
-              <span className="font-mono-num text-[10px] opacity-65">{count}</span>
+              <span className="font-mono-num text-[10px] opacity-75">{count}</span>
             </button>
           );
         })}
       </div>
 
       {/* Preset List */}
-      <div className="flex-1 space-y-1.5 overflow-y-auto px-3 pb-3">
+      <div className="flex-1 space-y-1.5 overflow-y-auto px-3 py-2.5">
         {filtered.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-slate-500">
+          <div className="rounded-lg border border-dashed border-[#181c19]/18 bg-[#eae6dc]/45 p-6 text-center text-xs text-[#727a74]">
             No presets match your filter.
           </div>
         ) : (
@@ -174,6 +200,7 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
             const isActive = preset.id === activePresetId;
             const isFav = favorites.includes(preset.id);
             const isH9 = preset.category === 'inzone-h9-ii';
+            const bands = preset.bands ?? [];
 
             return (
               <div
@@ -181,38 +208,38 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
                 onClick={() => onSelectPreset(preset)}
                 role="button"
                 tabIndex={0}
+                aria-pressed={isActive}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     onSelectPreset(preset);
                   }
                 }}
-                className={`group cursor-pointer rounded-xl border p-3 transition-all ${
+                className={`group cursor-pointer rounded-lg border p-2.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/45 ${
                   isActive
-                    ? isH9
-                      ? 'border-cyan-400/50 bg-gradient-to-r from-cyan-500/15 to-indigo-500/10 shadow-sm shadow-cyan-500/10'
-                      : 'border-indigo-400/50 bg-indigo-500/15 shadow-sm shadow-indigo-500/10'
-                    : 'border-white/[0.05] bg-white/[0.02] hover:border-white/[0.12] hover:bg-white/[0.05]'
+                    ? 'border-[#1f5c47] border-l-[3px] border-l-[#1f5c47] bg-[#e7efe9]'
+                    : 'border-[#181c19]/12 bg-[#f8f6f0] hover:border-[#181c19]/28 hover:bg-[#fcfbf8]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-slate-100">
+                      <span className="truncate text-xs font-semibold text-[#181c19]">
                         {preset.name}
                       </span>
                       {isH9 && (
-                        <span className="shrink-0 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-cyan-200 uppercase">
+                        <span className="font-mono-num shrink-0 rounded bg-[#1f5c47]/12 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#1f5c47] uppercase">
                           H9 II
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                    <p className="mt-0.5 truncate text-[11px] text-[#4e5650]">
                       {preset.subtitle}
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -220,11 +247,12 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
                         onToggleFavorite(preset.id);
                       }}
                       aria-label="Toggle favorite"
-                      className="rounded-md p-1 text-slate-500 transition hover:bg-white/10 hover:text-amber-300"
+                      aria-pressed={isFav}
+                      className="rounded p-1 text-[#727a74] transition hover:bg-[#181c19]/8 hover:text-[#b87e1e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40"
                     >
                       <Star
                         className={`h-3.5 w-3.5 ${
-                          isFav ? 'fill-amber-300 text-amber-300' : ''
+                          isFav ? 'fill-[#d49a3a] text-[#b87e1e]' : ''
                         }`}
                       />
                     </button>
@@ -236,7 +264,7 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
                           onDeleteCustom(preset.id);
                         }}
                         aria-label="Delete custom preset"
-                        className="rounded-md p-1 text-slate-500 transition hover:bg-rose-500/20 hover:text-rose-300"
+                        className="rounded p-1 text-[#727a74] transition hover:bg-[#c94624]/12 hover:text-[#c94624] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c94624]/40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -244,19 +272,22 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
                   </div>
                 </div>
 
-                {/* Mini curve sparkline */}
-                <div className="mt-2 flex h-5 items-end gap-[3px]">
-                  {preset.bands.map((b) => {
-                    const norm = Math.max(0.12, Math.min(1, (b.gain + 8) / 16));
+                {/* Mini curve sparkline (±15 dB normalized with 0 dB center reference) */}
+                <div className="relative mt-2 flex h-5 items-end gap-[3px]">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-[#181c19]/15"
+                  />
+                  {bands.map((b) => {
+                    const gain = b.enabled ? b.gain : 0;
+                    const norm = Math.max(0.08, Math.min(1, (gain + 15) / 30));
                     return (
                       <div
                         key={b.id}
-                        className={`flex-1 rounded-sm transition-all ${
+                        className={`relative z-10 flex-1 rounded-[2px] transition-colors ${
                           isActive
-                            ? isH9
-                              ? 'bg-cyan-400/80'
-                              : 'bg-indigo-400/80'
-                            : 'bg-slate-600/50 group-hover:bg-slate-500/70'
+                            ? 'bg-[#1f5c47]'
+                            : 'bg-[#727a74]/55 group-hover:bg-[#4e5650]/75'
                         }`}
                         style={{ height: `${Math.round(norm * 100)}%` }}
                       />
@@ -271,3 +302,4 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = ({
     </aside>
   );
 };
+

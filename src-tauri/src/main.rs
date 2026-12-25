@@ -10,34 +10,71 @@ use tauri::{
 };
 
 #[tauri::command]
-fn get_apo_status() -> ApoStatus {
-    apo::get_status()
+async fn get_apo_status() -> Result<ApoStatus, String> {
+    tauri::async_runtime::spawn_blocking(apo::get_status)
+        .await
+        .map_err(|e| format!("Failed to inspect APO status: {e}"))
 }
 
 #[tauri::command]
-fn apply_apo_config(config_content: String, _enabled: bool, _preset_name: String) -> ActionResult {
-    apo::write_eqzer_config(&config_content)
+async fn apply_apo_config(
+    config_content: String,
+    _enabled: bool,
+    _preset_name: String,
+) -> Result<ActionResult, String> {
+    tauri::async_runtime::spawn_blocking(move || apo::write_eqzer_config(&config_content))
+        .await
+        .map_err(|e| format!("Failed to write eqzer.txt: {e}"))
 }
 
 #[tauri::command]
-fn install_apo_include() -> ActionResult {
-    apo::install_include()
+async fn install_apo_include() -> Result<ActionResult, String> {
+    tauri::async_runtime::spawn_blocking(apo::install_include)
+        .await
+        .map_err(|e| format!("Failed to install Include line: {e}"))
 }
 
 #[tauri::command]
-fn remove_apo_include() -> ActionResult {
-    apo::remove_include()
+async fn remove_apo_include() -> Result<ActionResult, String> {
+    tauri::async_runtime::spawn_blocking(apo::remove_include)
+        .await
+        .map_err(|e| format!("Failed to remove Include line: {e}"))
 }
 
 #[tauri::command]
-fn install_apo_engine(app: tauri::AppHandle) -> ActionResult {
+async fn install_apo_engine(app: tauri::AppHandle) -> Result<ActionResult, String> {
     let res_dir = app.path().resource_dir().ok();
-    apo::launch_bundled_installer(res_dir)
+    tauri::async_runtime::spawn_blocking(move || apo::launch_bundled_installer(res_dir))
+        .await
+        .map_err(|e| format!("Failed to launch bundled installer: {e}"))
 }
 
 #[tauri::command]
-fn open_apo_configurator() -> ActionResult {
-    apo::open_configurator()
+async fn open_apo_configurator() -> Result<ActionResult, String> {
+    tauri::async_runtime::spawn_blocking(apo::open_configurator)
+        .await
+        .map_err(|e| format!("Failed to open Device Selector: {e}"))
+}
+
+#[tauri::command]
+async fn fix_apo_permissions() -> Result<ActionResult, String> {
+    tauri::async_runtime::spawn_blocking(apo::fix_permissions)
+        .await
+        .map_err(|e| format!("Failed to update permissions: {e}"))
+}
+
+#[tauri::command]
+async fn restart_audio_service() -> Result<ActionResult, String> {
+    tauri::async_runtime::spawn_blocking(apo::restart_audio_service)
+        .await
+        .map_err(|e| format!("Failed to restart Windows Audio service: {e}"))
+}
+
+#[tauri::command]
+async fn open_sound_settings() -> Result<ActionResult, String> {
+    tauri::async_runtime::spawn_blocking(apo::open_sound_settings)
+        .await
+        .map_err(|e| format!("Failed to open Sound Settings: {e}"))
 }
 
 #[tauri::command]
@@ -46,6 +83,14 @@ fn open_url(url: String) -> Result<(), String> {
         return Err("Only https:// URLs are allowed".to_string());
     }
     open::that(url).map_err(|e| e.to_string())
+}
+
+fn restore_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn main() {
@@ -63,12 +108,7 @@ fn main() {
             }
             let _tray = tray_builder
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                    }
+                    "show" => restore_main_window(app),
                     "quit" => {
                         app.exit(0);
                     }
@@ -81,11 +121,7 @@ fn main() {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        restore_main_window(tray.app_handle());
                     }
                 })
                 .build(app)?;
@@ -99,6 +135,9 @@ fn main() {
             remove_apo_include,
             install_apo_engine,
             open_apo_configurator,
+            fix_apo_permissions,
+            restart_audio_service,
+            open_sound_settings,
             open_url
         ])
         .run(tauri::generate_context!())
