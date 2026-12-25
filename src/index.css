@@ -1,32 +1,124 @@
 @import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+
+@theme {
+  --color-chassis: var(--bg-chassis);
+  --color-panel: var(--bg-panel);
+  --color-well: var(--bg-well);
+  --color-screen: var(--bg-screen);
+  --color-ink-primary: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-spruce: var(--accent-spruce);
+  --color-spruce-hover: var(--accent-spruce-hover);
+  --color-phosphor: var(--accent-phosphor);
+  --color-vermilion: var(--status-danger);
+  --color-ochre: var(--status-warning);
+  --color-cut: var(--accent-cut);
+  --color-hairline: var(--border-hairline);
+}
 
 @layer base {
-  :root {
+  :root,
+  [data-theme='light'] {
     color-scheme: light;
     --bg-chassis: #eae6dc;
     --bg-panel: #f4f1ea;
     --bg-well: #e1dcd0;
-    --bg-screen: #141916;
-    --ink-primary: #181c19;
-    --ink-secondary: #4e5650;
-    --ink-muted: #727a74;
-    --border-hairline: rgba(24, 28, 25, 0.14);
-    --accent-spruce: #1f5c47;
-    --accent-vermilion: #c94624;
+    --bg-elevated: #fbf9f4;
+    --bg-screen: #121714;
+    --ink-primary: #161a17;
+    --ink-secondary: #3c443e;
+    /* WCAG AA >= 4.8:1 on #e1dcd0, #eae6dc, and #f4f1ea */
+    --ink-muted: #4c554e;
+    --border-hairline: rgba(22, 26, 23, 0.16);
+    --border-strong: rgba(22, 26, 23, 0.28);
+    --accent-spruce: #1b5440;
+    --accent-spruce-hover: #144131;
+    --accent-spruce-soft: rgba(27, 84, 64, 0.12);
     --accent-phosphor: #6be5a6;
-    --accent-ochre: #d49a3a;
+    /* WCAG AA >= 4.6:1 on #f4f1ea and #e1dcd0 */
+    --accent-cut: #8b4a0d;
+    --status-danger: #a83316;
+    --status-danger-bg: rgba(168, 51, 22, 0.1);
+    --status-danger-border: rgba(168, 51, 22, 0.32);
+    --status-warning: #87500b;
+    --status-warning-bg: rgba(135, 80, 11, 0.12);
+    --status-warning-border: rgba(135, 80, 11, 0.34);
+    --status-ok: #1b5440;
+    --status-ok-bg: rgba(27, 84, 64, 0.11);
+    --status-ok-border: rgba(27, 84, 64, 0.3);
+    --screen-grid-text: #95ab9e;
+    --screen-zero-line: #ff7a59;
+    --panel-inset-highlight: rgba(255, 255, 255, 0.78);
+    --panel-shadow: rgba(22, 26, 23, 0.06);
+  }
+
+  [data-theme='dark'] {
+    color-scheme: dark;
+    --bg-chassis: #131715;
+    --bg-panel: #1b211e;
+    --bg-well: #101412;
+    --bg-elevated: #232a26;
+    --bg-screen: #0b0f0d;
+    --ink-primary: #eef2ee;
+    --ink-secondary: #c1ccc4;
+    /* WCAG AA >= 5.5:1 on #1b211e and #131715 */
+    --ink-muted: #98a89d;
+    --border-hairline: rgba(238, 242, 238, 0.12);
+    --border-strong: rgba(238, 242, 238, 0.24);
+    --accent-spruce: #2b8a68;
+    --accent-spruce-hover: #35a37c;
+    --accent-spruce-soft: rgba(43, 138, 104, 0.2);
+    --accent-phosphor: #6be5a6;
+    --accent-cut: #f0a854;
+    --status-danger: #f06e50;
+    --status-danger-bg: rgba(240, 110, 80, 0.14);
+    --status-danger-border: rgba(240, 110, 80, 0.36);
+    --status-warning: #e8b04b;
+    --status-warning-bg: rgba(232, 176, 75, 0.14);
+    --status-warning-border: rgba(232, 176, 75, 0.34);
+    --status-ok: #6be5a6;
+    --status-ok-bg: rgba(107, 229, 166, 0.12);
+    --status-ok-border: rgba(107, 229, 166, 0.3);
+    --screen-grid-text: #95ab9e;
+    --screen-zero-line: #ff7a59;
+    --panel-inset-highlight: rgba(255, 255, 255, 0.05);
+    --panel-shadow: rgba(0, 0, 0, 0.32);
   }
 
   html,
   body {
-    min-height: 100%;
+    height: 100%;
     background-color: var(--bg-chassis);
     color: var(--ink-primary);
     font-family: 'IBM Plex Sans', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  pre,
+  code,
+  [data-selectable='true'] {
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   #root {
-    min-height: 100%;
+    height: 100%;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-spruce);
+    outline-offset: 2px;
   }
 
   .font-mono-num {
@@ -35,19 +127,30 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Machined instrument faceplate & recessed optical well */
 .panel-plate {
   background-color: var(--bg-panel);
   border: 1px solid var(--border-hairline);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    0 1px 2px rgba(24, 28, 25, 0.05);
+    inset 0 1px 0 var(--panel-inset-highlight),
+    0 1px 2px var(--panel-shadow);
 }
 
 .panel-well {
   background-color: var(--bg-well);
-  border: 1px solid rgba(24, 28, 25, 0.13);
-  box-shadow: inset 0 1px 3px rgba(24, 28, 25, 0.08);
+  border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .screen-well {
@@ -55,19 +158,19 @@
   border: 1px solid #2b352f;
   box-shadow:
     inset 0 2px 10px rgba(0, 0, 0, 0.55),
-    0 1px 0 rgba(255, 255, 255, 0.65);
+    0 1px 0 var(--panel-inset-highlight);
 }
 
 .engraved-label {
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.11em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-muted);
 }
 
-/* Subtle architectural scrollbars */
+/* Subtle scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -78,15 +181,15 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(24, 28, 25, 0.2);
+  background: var(--border-strong);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(24, 28, 25, 0.36);
+  background: var(--ink-muted);
 }
 
-/* Calibrated horizontal range slider (Preamp, Audition Volume) */
+/* Calibrated horizontal range slider */
 input[type='range'].eq-range {
   -webkit-appearance: none;
   appearance: none;
@@ -95,18 +198,22 @@ input[type='range'].eq-range {
   height: 18px;
 }
 
+input[type='range'].eq-range:focus-visible {
+  outline: 2px solid var(--accent-spruce);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 input[type='range'].eq-range::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: rgba(24, 28, 25, 0.2);
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.14);
+  background: var(--border-strong);
 }
 
 input[type='range'].eq-range::-moz-range-track {
   height: 4px;
   border-radius: 2px;
-  background: rgba(24, 28, 25, 0.2);
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.14);
+  background: var(--border-strong);
 }
 
 input[type='range'].eq-range::-webkit-slider-thumb {
@@ -116,48 +223,27 @@ input[type='range'].eq-range::-webkit-slider-thumb {
   height: 14px;
   margin-top: -5px;
   border-radius: 3px;
-  background: #f8f6f0;
-  border: 1.5px solid #181c19;
-  box-shadow: 0 1px 3px rgba(24, 28, 25, 0.28);
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--ink-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 input[type='range'].eq-range:hover:not(:disabled)::-webkit-slider-thumb {
-  border-color: #1f5c47;
-  background: #ffffff;
+  border-color: var(--accent-spruce);
 }
 
 input[type='range'].eq-range::-moz-range-thumb {
   width: 14px;
   height: 14px;
   border-radius: 3px;
-  background: #f8f6f0;
-  border: 1.5px solid #181c19;
-  box-shadow: 0 1px 3px rgba(24, 28, 25, 0.28);
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--ink-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
 }
 
-/* Accessible native vertical fader overlay (adapts to any track height, touch-safe) */
-input[type='range'].eq-vertical-range {
-  appearance: none;
-  writing-mode: vertical-lr;
-  direction: rtl;
-  touch-action: none;
-  background: transparent;
-  cursor: ns-resize;
-}
-
-input[type='range'].eq-vertical-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 24px;
-  height: 2px;
-  background: transparent;
-  border: 0;
-}
-
-input[type='range'].eq-vertical-range::-moz-range-thumb {
-  width: 24px;
-  height: 2px;
-  background: transparent;
-  border: 0;
+/* Dialog backdrop styling for native modal dialogs */
+dialog::backdrop {
+  background: rgba(12, 16, 14, 0.56);
+  backdrop-filter: blur(2px);
 }

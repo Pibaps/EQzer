@@ -1,305 +1,707 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
-  Headphones,
-  Search,
-  Star,
+  Copy,
+  Download,
+  FileUp,
+  Pencil,
   Plus,
-  Trash2,
-  Gamepad2,
-  Music2,
-  Speaker,
+  Search,
   Sparkles,
-  Bookmark,
+  Star,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { CATEGORY_META, EqPreset, PresetCategory } from '../types/eq';
+import {
+  CATEGORY_META,
+  EqBand,
+  EqPreset,
+  PresetCategory,
+} from '../types/eq';
+import { generateApoConfig, parseApoConfig } from '../audio/apoConfig';
+import { computeAutoPreampDb, computeCurvePoints } from '../audio/dsp';
+import { sanitizePreset } from '../services/persistence';
+import { useEqStore } from '../store/useEqStore';
+import { useToastStore } from '../hooks/useToast';
 
 interface PresetLibraryProps {
-  presets: EqPreset[];
   activePresetId: string;
-  favorites: string[];
+  isDirty: boolean;
+  detectedDevices: string[];
   onSelectPreset: (preset: EqPreset) => void;
-  onToggleFavorite: (id: string) => void;
-  onDeleteCustom: (id: string) => void;
   onOpenSaveModal: () => void;
 }
 
-const CATEGORY_ORDER: (PresetCategory | 'all' | 'favorites')[] = [
-  'inzone-h9-ii',
-  'all',
-  'favorites',
-  'gaming',
-  'music',
-  'hardware',
-  'utility',
-  'custom',
+type LibraryTab = 'all' | 'favorites' | PresetCategory;
+
+const TABS: { id: LibraryTab; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'favorites', label: 'Favorites' },
+  { id: 'headphones', label: 'Headphones' },
+  { id: 'gaming', label: 'Gaming' },
+  { id: 'music', label: 'Music' },
+  { id: 'hardware', label: 'Hardware' },
+  { id: 'utility', label: 'Utility' },
+  { id: 'custom', label: 'Custom' },
 ];
 
-function CategoryIcon({ cat }: { cat: PresetCategory | 'all' | 'favorites' }) {
-  const cls = 'h-3 w-3 shrink-0 opacity-85';
-  switch (cat) {
-    case 'inzone-h9-ii':
-      return <Headphones className={cls} />;
-    case 'favorites':
-      return <Star className={cls} />;
-    case 'gaming':
-      return <Gamepad2 className={cls} />;
-    case 'music':
-      return <Music2 className={cls} />;
-    case 'hardware':
-      return <Speaker className={cls} />;
-    case 'utility':
-      return <Sparkles className={cls} />;
-    case 'custom':
-      return <Bookmark className={cls} />;
-    default:
-      return null;
-  }
-}
-
-export const PresetLibrary: React.FC<PresetLibraryProps> = ({
-  presets,
-  activePresetId,
-  favorites,
-  onSelectPreset,
-  onToggleFavorite,
-  onDeleteCustom,
-  onOpenSaveModal,
-}) => {
-  const [selectedCat, setSelectedCat] = useState<PresetCategory | 'all' | 'favorites'>(
-    'inzone-h9-ii'
-  );
-  const [query, setQuery] = useState('');
-
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      all: presets.length,
-      favorites: presets.filter((p) => favorites.includes(p.id)).length,
-    };
-    for (const p of presets) {
-      counts[p.category] = (counts[p.category] ?? 0) + 1;
-    }
-    return counts;
-  }, [presets, favorites]);
-
-  const trimmedQuery = query.trim();
-  const isSearchingAll = trimmedQuery.length > 0 && selectedCat !== 'all';
-
-  const filtered = useMemo(() => {
-    const q = trimmedQuery.toLowerCase();
-    return presets.filter((p) => {
-      if (!q) {
-        if (selectedCat === 'favorites' && !favorites.includes(p.id)) return false;
-        if (selectedCat !== 'all' && selectedCat !== 'favorites' && p.category !== selectedCat) {
-          return false;
-        }
-        return true;
-      }
-      return (
-        (p.name ?? '').toLowerCase().includes(q) ||
-        (p.subtitle ?? '').toLowerCase().includes(q) ||
-        (p.description ?? '').toLowerCase().includes(q) ||
-        (Array.isArray(p.tags) && p.tags.some((t) => (t ?? '').toLowerCase().includes(q)))
-      );
-    });
-  }, [presets, selectedCat, favorites, trimmedQuery]);
+/**
+ * Bipolar SVG sparkline centered around 0 dB.
+ * Flat 0 dB renders as a clean center line; boosts rise above in spruce, cuts dip below in cut-amber.
+ */
+const BipolarSparkline: React.FC<{ bands: EqBand[] }> = React.memo(({ bands }) => {
+  const path = useMemo(() => {
+    const pts = computeCurvePoints(bands, 32, 48000);
+    const w = 68;
+    const h = 22;
+    const mid = h / 2;
+    return pts
+      .map((pt, i) => {
+        const x = (i / (pts.length - 1)) * w;
+        const clamped = Math.max(-10, Math.min(10, pt.db));
+        const y = mid - (clamped / 10) * (mid - 2);
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [bands]);
 
   return (
-    <aside className="panel-plate flex h-full flex-col overflow-hidden rounded-xl">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#181c19]/12 bg-[#eae6dc]/65 px-4 py-3">
-        <div>
-          <h2 className="engraved-label">PRESET BANK</h2>
-          <p className="font-mono-num mt-0.5 text-[11px] text-[#4e5650]">
-            {presets.length} profiles · {categoryCounts['inzone-h9-ii'] ?? 0} H9 II
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenSaveModal}
-          className="inline-flex items-center gap-1 rounded-md border border-[#181c19]/20 bg-[#eae6dc] px-2.5 py-1.5 text-xs font-medium text-[#181c19] transition hover:border-[#1f5c47] hover:bg-[#1f5c47] hover:text-[#f4f1ea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Save
-        </button>
-      </div>
+    <svg
+      width={68}
+      height={22}
+      viewBox="0 0 68 22"
+      aria-hidden="true"
+      className="shrink-0 overflow-visible"
+    >
+      <line x1={0} y1={11} x2={68} y2={11} stroke="currentColor" strokeOpacity={0.22} strokeWidth={1} />
+      <path d={path} fill="none" stroke="var(--accent-spruce)" strokeWidth={1.6} strokeLinejoin="round" />
+    </svg>
+  );
+});
+BipolarSparkline.displayName = 'BipolarSparkline';
 
-      {/* Search */}
-      <div className="px-3 pt-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#727a74]" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search presets"
-            placeholder="Filter bank (H9 II, Valorant, CS2, XM6...)"
-            className="panel-well w-full rounded-lg py-1.5 pr-8 pl-8 text-xs text-[#181c19] placeholder-[#727a74] outline-none transition focus:border-[#1f5c47]"
-          />
-          {query.length > 0 && (
+interface PresetRowProps {
+  preset: EqPreset;
+  isActive: boolean;
+  isDirty: boolean;
+  isFavorite: boolean;
+  isDeviceMatch: boolean;
+  onSelect: (preset: EqPreset) => void;
+  onToggleFavorite: (id: string) => void;
+  onDuplicate: (preset: EqPreset) => void;
+  onExportTxt: (preset: EqPreset) => void;
+  onRename?: (id: string, name: string) => void;
+  onDelete?: (id: string) => void;
+}
+
+const PresetRow: React.FC<PresetRowProps> = React.memo(
+  ({
+    preset,
+    isActive,
+    isDirty,
+    isFavorite,
+    isDeviceMatch,
+    onSelect,
+    onToggleFavorite,
+    onDuplicate,
+    onExportTxt,
+    onRename,
+    onDelete,
+  }) => {
+    const [renaming, setRenaming] = useState(false);
+    const [draftName, setDraftName] = useState(preset.name);
+
+    const commitRename = () => {
+      if (onRename && draftName.trim()) {
+        onRename(preset.id, draftName.trim());
+      }
+      setRenaming(false);
+    };
+
+    return (
+      <li
+        className={`group flex flex-col gap-1 rounded-lg border p-2 transition-colors ${
+          isActive
+            ? 'border-spruce bg-[var(--accent-spruce-soft)]'
+            : 'border-hairline bg-panel hover:bg-well/60'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          {renaming ? (
+            <input
+              type="text"
+              aria-label={`Rename ${preset.name}`}
+              value={draftName}
+              autoFocus
+              onChange={(e) => setDraftName(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitRename();
+                if (e.key === 'Escape') setRenaming(false);
+              }}
+              className="h-6 flex-1 rounded border border-spruce bg-panel px-1.5 text-xs font-semibold text-ink-primary"
+            />
+          ) : (
             <button
               type="button"
-              onClick={() => setQuery('')}
-              aria-label="Clear search"
-              className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 text-[#727a74] transition hover:bg-[#181c19]/10 hover:text-[#181c19] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40"
+              onClick={() => onSelect(preset)}
+              className="min-w-0 flex-1 text-left"
             >
-              <X className="h-3 w-3" />
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-semibold text-ink-primary">
+                  {preset.name}
+                </span>
+                {isActive && isDirty && (
+                  <span className="shrink-0 rounded bg-[var(--status-warning-bg)] px-1 py-0.5 text-[10px] font-semibold text-[var(--status-warning)]">
+                    Modified
+                  </span>
+                )}
+              </div>
+              <p className="truncate text-[11px] text-ink-secondary">{preset.subtitle}</p>
+            </button>
+          )}
+
+          <BipolarSparkline bands={preset.bands} />
+        </div>
+
+        <div className="flex items-center justify-between gap-1 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="rounded bg-well px-1.5 py-0.5 font-mono-num text-[11px] text-ink-secondary">
+              {CATEGORY_META[preset.category].shortLabel}
+            </span>
+            <span className="font-mono-num text-[11px] text-ink-muted">
+              {preset.bands.length}b
+            </span>
+            {isDeviceMatch && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-[var(--status-ok-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--status-ok)]">
+                <Sparkles className="h-2.5 w-2.5" />
+                Matched
+              </span>
+            )}
+          </div>
+
+          {/* Sibling action buttons (strictly compliant ARIA — never nested inside a button) */}
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(preset.id)}
+              aria-pressed={isFavorite}
+              aria-label={isFavorite ? `Remove ${preset.name} from favorites` : `Favorite ${preset.name}`}
+              title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+              className={`rounded p-1 hover:bg-well ${
+                isFavorite ? 'text-[var(--status-warning)]' : 'text-ink-muted hover:text-ink-primary'
+              }`}
+            >
+              <Star className={`h-3.5 w-3.5 ${isFavorite ? 'fill-current' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportTxt(preset)}
+              aria-label={`Export ${preset.name} as Equalizer APO file`}
+              title="Export .txt"
+              className="rounded p-1 text-ink-muted hover:bg-well hover:text-ink-primary"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDuplicate(preset)}
+              aria-label={`Duplicate ${preset.name}`}
+              title="Duplicate to Custom"
+              className="rounded p-1 text-ink-muted hover:bg-well hover:text-ink-primary"
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+            {preset.isCustom && onRename && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftName(preset.name);
+                  setRenaming(true);
+                }}
+                aria-label={`Rename ${preset.name}`}
+                title="Rename preset"
+                className="rounded p-1 text-ink-muted hover:bg-well hover:text-ink-primary"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {preset.isCustom && onDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(preset.id)}
+                aria-label={`Delete ${preset.name}`}
+                title="Delete preset"
+                className="rounded p-1 text-ink-muted hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+  }
+);
+PresetRow.displayName = 'PresetRow';
+
+export const PresetLibrary: React.FC<PresetLibraryProps> = React.memo(
+  ({ activePresetId, isDirty, detectedDevices, onSelectPreset, onOpenSaveModal }) => {
+    const customPresets = useEqStore((s) => s.customPresets);
+    const favorites = useEqStore((s) => s.favorites);
+    const toggleFavorite = useEqStore((s) => s.toggleFavorite);
+    const duplicatePreset = useEqStore((s) => s.duplicatePreset);
+    const renameCustomPreset = useEqStore((s) => s.renameCustomPreset);
+    const deleteCustomPreset = useEqStore((s) => s.deleteCustomPreset);
+    const restoreCustomPreset = useEqStore((s) => s.restoreCustomPreset);
+    const importCustomPresets = useEqStore((s) => s.importCustomPresets);
+    const safetyMarginDb = useEqStore((s) => s.safetyMarginDb);
+
+    const [activeTab, setActiveTab] = useState<LibraryTab>('all');
+    const [search, setSearch] = useState('');
+    const [showImport, setShowImport] = useState(false);
+    const [importText, setImportText] = useState('');
+    const [importName, setImportName] = useState('');
+    const [importWarnings, setImportWarnings] = useState<string[]>([]);
+    const [importError, setImportError] = useState<string | null>(null);
+    const [isDraggingFile, setIsDraggingFile] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+    const allPresets = useMemo(
+      () => useEqStore.getState().getAllPresets(),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [customPresets]
+    );
+
+    const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
+
+    const normalizedDevices = useMemo(
+      () => detectedDevices.map((d) => d.toLowerCase()),
+      [detectedDevices]
+    );
+
+    const matchesConnectedDevice = (preset: EqPreset): boolean => {
+      if (!preset.recommendedDevice || normalizedDevices.length === 0) return false;
+      const needle = preset.recommendedDevice.toLowerCase();
+      return normalizedDevices.some((dev) => dev.includes(needle));
+    };
+
+    const isSearching = search.trim().length > 0;
+
+    const filteredPresets = useMemo(() => {
+      const q = search.trim().toLowerCase();
+      const list = allPresets.filter((p) => {
+        if (q) {
+          const hay = `${p.name} ${p.subtitle} ${p.description} ${p.tags.join(' ')} ${p.recommendedDevice ?? ''}`.toLowerCase();
+          return hay.includes(q);
+        }
+        if (activeTab === 'all') return true;
+        if (activeTab === 'favorites') return favoriteSet.has(p.id);
+        return p.category === activeTab;
+      });
+      // Float connected-device matches to the top in 'all' and 'headphones' tabs
+      return [...list].sort((a, b) => {
+        const ma = matchesConnectedDevice(a) ? 1 : 0;
+        const mb = matchesConnectedDevice(b) ? 1 : 0;
+        return mb - ma;
+      });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [allPresets, search, activeTab, favoriteSet, normalizedDevices]);
+
+    const handleExportTxt = (preset: EqPreset) => {
+      const txt = generateApoConfig({
+        enabled: true,
+        preampDb: preset.preamp,
+        autoPreamp: preset.autoPreamp ?? true,
+        safetyMarginDb,
+        deviceSelector: preset.recommendedDevice ?? 'all',
+        presetName: preset.name,
+        bands: preset.bands,
+      });
+      const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${preset.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+      useToastStore.getState().pushToast(`Exported ${preset.name}.txt`, { tone: 'success' });
+    };
+
+    const handleExportLibraryJson = () => {
+      const payload = JSON.stringify(
+        { version: 2, exportedAt: new Date().toISOString(), presets: customPresets },
+        null,
+        2
+      );
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'eqzer-custom-presets.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      useToastStore
+        .getState()
+        .pushToast(`Exported ${customPresets.length} custom preset(s)`, { tone: 'success' });
+    };
+
+    const handleDeleteWithUndo = (presetId: string) => {
+      const removed = deleteCustomPreset(presetId);
+      if (!removed) return;
+      useToastStore.getState().pushToast(`Deleted "${removed.name}"`, {
+        tone: 'info',
+        actionLabel: 'Undo',
+        onAction: () => {
+          restoreCustomPreset(removed);
+          useToastStore.getState().pushToast(`Restored "${removed.name}"`, { tone: 'success' });
+        },
+      });
+    };
+
+    const processImportedContent = (raw: string, fallbackName: string) => {
+      setImportError(null);
+      setImportWarnings([]);
+
+      // Try JSON library backup first
+      if (raw.trim().startsWith('{') || raw.trim().startsWith('[')) {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          const items = Array.isArray(parsed)
+            ? parsed
+            : parsed && typeof parsed === 'object' && Array.isArray((parsed as { presets?: unknown[] }).presets)
+              ? (parsed as { presets: unknown[] }).presets
+              : [];
+          const valid = items
+            .map((item, idx) => sanitizePreset(item, idx))
+            .filter((p): p is EqPreset => p !== null);
+          if (valid.length > 0) {
+            const count = importCustomPresets(valid);
+            useToastStore
+              .getState()
+              .pushToast(`Imported ${count} preset(s) from JSON backup`, { tone: 'success' });
+            setShowImport(false);
+            setImportText('');
+            setActiveTab('custom');
+            return;
+          }
+        } catch {
+          // Fall through to APO/AutoEQ/Peace parser
+        }
+      }
+
+      const parsed = parseApoConfig(raw);
+      if (parsed.bands.length === 0) {
+        setImportError(
+          parsed.warnings[0] ?? 'No valid Equalizer APO, AutoEQ, GraphicEQ, or Peace filters found.'
+        );
+        return;
+      }
+
+      const name = importName.trim() || fallbackName || 'Imported EQ Profile';
+      const preamp = parsed.hasPreamp
+        ? parsed.preampDb
+        : computeAutoPreampDb(parsed.bands, safetyMarginDb);
+      const newPreset: EqPreset = {
+        id: `import-${Date.now()}`,
+        name,
+        subtitle: `${parsed.bands.length}-Band Imported Parametric`,
+        category: 'custom',
+        description: 'Imported from Equalizer APO / AutoEQ / REW / Peace configuration.',
+        tags: ['Imported', 'Parametric'],
+        preamp,
+        autoPreamp: !parsed.hasPreamp,
+        recommendedDevice:
+          parsed.deviceSelector && parsed.deviceSelector !== 'all'
+            ? parsed.deviceSelector
+            : undefined,
+        bands: parsed.bands,
+        isCustom: true,
+        createdAt: Date.now(),
+      };
+
+      importCustomPresets([newPreset]);
+      onSelectPreset(newPreset);
+      setImportWarnings(parsed.warnings);
+      setImportText('');
+      setImportName('');
+      if (parsed.warnings.length === 0) {
+        setShowImport(false);
+      }
+      useToastStore
+        .getState()
+        .pushToast(`Imported "${name}" (${parsed.bands.length} bands)`, { tone: 'success' });
+    };
+
+    const handleFileLoad = async (file: File) => {
+      const text = await file.text();
+      const baseName = file.name.replace(/\.(txt|peace|json)$/i, '');
+      processImportedContent(text, baseName);
+    };
+
+    return (
+      <aside
+        aria-label="Preset library"
+        className={`panel-plate flex min-h-0 flex-col rounded-lg p-2.5 transition-colors ${
+          isDraggingFile ? 'ring-2 ring-spruce' : ''
+        }`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingFile(true);
+        }}
+        onDragLeave={() => setIsDraggingFile(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingFile(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file) void handleFileLoad(file);
+        }}
+      >
+        {/* Library Header */}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-bold tracking-tight text-ink-primary">Preset Library</h2>
+            <p className="font-mono-num text-[11px] text-ink-muted">
+              {allPresets.length} profiles · {customPresets.length} custom
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowImport((v) => !v)}
+              aria-expanded={showImport}
+              title="Import AutoEQ, REW, Equalizer APO (.txt), Peace (.peace), or JSON"
+              className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium ${
+                showImport
+                  ? 'border-spruce bg-spruce text-white'
+                  : 'border-hairline bg-well text-ink-primary hover:bg-panel'
+              }`}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import
+            </button>
+            {customPresets.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportLibraryJson}
+                title="Backup all custom presets to JSON"
+                aria-label="Backup all custom presets to JSON"
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-hairline bg-well text-ink-secondary hover:text-ink-primary"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Import Panel (File picker, Drag & Drop, or Paste) */}
+        {showImport && (
+          <div className="panel-well mb-2 space-y-2 rounded-lg p-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-ink-primary">
+                Import AutoEQ / APO / Peace / JSON
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowImport(false);
+                  setImportError(null);
+                  setImportWarnings([]);
+                }}
+                aria-label="Close import panel"
+                className="rounded p-0.5 text-ink-muted hover:text-ink-primary"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,.peace,.json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleFileLoad(f);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-hairline bg-panel py-2 text-xs font-medium text-ink-secondary hover:border-spruce hover:text-ink-primary"
+            >
+              <FileUp className="h-3.5 w-3.5" />
+              Choose .txt / .peace / .json or Drop File Here
+            </button>
+            <input
+              type="text"
+              placeholder="Preset name (optional)"
+              value={importName}
+              onChange={(e) => setImportName(e.target.value)}
+              className="w-full rounded border border-hairline bg-panel px-2 py-1 text-xs text-ink-primary"
+            />
+            <textarea
+              rows={3}
+              placeholder="Or paste Equalizer APO / AutoEQ / GraphicEQ text here..."
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              className="w-full rounded border border-hairline bg-panel p-2 font-mono-num text-[11px] text-ink-primary"
+            />
+            {importError && (
+              <p role="alert" className="text-[11px] font-medium text-[var(--status-danger)]">
+                {importError}
+              </p>
+            )}
+            {importWarnings.length > 0 && (
+              <ul className="space-y-0.5 rounded bg-[var(--status-warning-bg)] p-2 text-[11px] text-[var(--status-warning)]">
+                {importWarnings.slice(0, 4).map((w, i) => (
+                  <li key={i}>• {w}</li>
+                ))}
+              </ul>
+            )}
+            <button
+              type="button"
+              disabled={!importText.trim()}
+              onClick={() => processImportedContent(importText, 'Imported Profile')}
+              className="w-full rounded bg-spruce py-1.5 text-xs font-semibold text-white hover:bg-spruce-hover disabled:opacity-40"
+            >
+              Parse & Load Profile
+            </button>
+          </div>
+        )}
+
+        {/* Search Input */}
+        <div className="relative mb-2">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            aria-label="Search presets"
+            placeholder="Search headphones, games, genres..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-8 w-full rounded-md border border-hairline bg-well pr-7 pl-8 text-xs text-ink-primary placeholder:text-ink-muted"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-ink-muted hover:text-ink-primary"
+            >
+              <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
-        {isSearchingAll && (
-          <div className="mt-1.5 px-0.5">
-            <span className="font-mono-num inline-flex items-center rounded bg-[#1f5c47]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#1f5c47]">
-              Searching all {presets.length} presets
-            </span>
-          </div>
-        )}
-      </div>
 
-      {/* Category Index Tabs */}
-      <div className="flex flex-wrap gap-1.5 border-b border-[#181c19]/10 px-3 py-2.5">
-        {CATEGORY_ORDER.map((cat) => {
-          const isActive = selectedCat === cat;
-          const count = categoryCounts[cat] ?? 0;
-          const label =
-            cat === 'all'
-              ? 'All'
-              : cat === 'favorites'
-                ? 'Favorites'
-                : CATEGORY_META[cat].shortLabel;
-          return (
-            <button
-              key={cat}
-              type="button"
-              aria-pressed={isActive}
-              onClick={() => setSelectedCat(cat)}
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40 ${
-                isActive
-                  ? cat === 'inzone-h9-ii'
-                    ? 'border-[#1f5c47] bg-[#1f5c47] text-[#f4f1ea]'
-                    : 'border-[#181c19] bg-[#181c19] text-[#f4f1ea]'
-                  : 'border-[#181c19]/12 bg-[#eae6dc] text-[#4e5650] hover:border-[#181c19]/25 hover:bg-[#e1dcd0] hover:text-[#181c19]'
-              }`}
-            >
-              <CategoryIcon cat={cat} />
-              <span>{label}</span>
-              <span className="font-mono-num text-[10px] opacity-75">{count}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Preset List */}
-      <div className="flex-1 space-y-1.5 overflow-y-auto px-3 py-2.5">
-        {filtered.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[#181c19]/18 bg-[#eae6dc]/45 p-6 text-center text-xs text-[#727a74]">
-            No presets match your filter.
-          </div>
-        ) : (
-          filtered.map((preset) => {
-            const isActive = preset.id === activePresetId;
-            const isFav = favorites.includes(preset.id);
-            const isH9 = preset.category === 'inzone-h9-ii';
-            const bands = preset.bands ?? [];
-
+        {/* Category Tabs (visually neutral when global search is active) */}
+        <div
+          className={`mb-2 flex flex-wrap gap-1 ${isSearching ? 'opacity-50' : ''}`}
+          role="tablist"
+          aria-label="Preset categories"
+        >
+          {TABS.map((tab) => {
+            const selected = !isSearching && activeTab === tab.id;
             return (
-              <div
-                key={preset.id}
-                onClick={() => onSelectPreset(preset)}
-                role="button"
-                tabIndex={0}
-                aria-pressed={isActive}
-                onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectPreset(preset);
-                  }
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => {
+                  setSearch('');
+                  setActiveTab(tab.id);
                 }}
-                className={`group cursor-pointer rounded-lg border p-2.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/45 ${
-                  isActive
-                    ? 'border-[#1f5c47] border-l-[3px] border-l-[#1f5c47] bg-[#e7efe9]'
-                    : 'border-[#181c19]/12 bg-[#f8f6f0] hover:border-[#181c19]/28 hover:bg-[#fcfbf8]'
+                className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                  selected
+                    ? 'bg-spruce text-white'
+                    : 'bg-well text-ink-secondary hover:text-ink-primary'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-[#181c19]">
-                        {preset.name}
-                      </span>
-                      {isH9 && (
-                        <span className="font-mono-num shrink-0 rounded bg-[#1f5c47]/12 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#1f5c47] uppercase">
-                          H9 II
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-[#4e5650]">
-                      {preset.subtitle}
-                    </p>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFavorite(preset.id);
-                      }}
-                      aria-label="Toggle favorite"
-                      aria-pressed={isFav}
-                      className="rounded p-1 text-[#727a74] transition hover:bg-[#181c19]/8 hover:text-[#b87e1e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1f5c47]/40"
-                    >
-                      <Star
-                        className={`h-3.5 w-3.5 ${
-                          isFav ? 'fill-[#d49a3a] text-[#b87e1e]' : ''
-                        }`}
-                      />
-                    </button>
-                    {preset.isCustom && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteCustom(preset.id);
-                        }}
-                        aria-label="Delete custom preset"
-                        className="rounded p-1 text-[#727a74] transition hover:bg-[#c94624]/12 hover:text-[#c94624] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c94624]/40"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Mini curve sparkline (±15 dB normalized with 0 dB center reference) */}
-                <div className="relative mt-2 flex h-5 items-end gap-[3px]">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-[#181c19]/15"
-                  />
-                  {bands.map((b) => {
-                    const gain = b.enabled ? b.gain : 0;
-                    const norm = Math.max(0.08, Math.min(1, (gain + 15) / 30));
-                    return (
-                      <div
-                        key={b.id}
-                        className={`relative z-10 flex-1 rounded-[2px] transition-colors ${
-                          isActive
-                            ? 'bg-[#1f5c47]'
-                            : 'bg-[#727a74]/55 group-hover:bg-[#4e5650]/75'
-                        }`}
-                        style={{ height: `${Math.round(norm * 100)}%` }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
+                {tab.label}
+              </button>
             );
-          })
-        )}
-      </div>
-    </aside>
-  );
-};
+          })}
+        </div>
 
+        {isSearching && (
+          <p className="mb-1.5 text-[11px] text-ink-muted">
+            Searching across all {allPresets.length} presets ({filteredPresets.length} found)
+          </p>
+        )}
+
+        {/* Preset List or Contextual Empty State */}
+        {filteredPresets.length === 0 ? (
+          <div className="panel-well flex flex-1 flex-col items-center justify-center gap-2.5 rounded-lg p-5 text-center">
+            <p className="text-xs font-medium text-ink-secondary">
+              {activeTab === 'custom' && !isSearching
+                ? 'You have no custom presets yet.'
+                : activeTab === 'favorites' && !isSearching
+                  ? 'No favorite presets pinned yet.'
+                  : 'No presets match your search.'}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {activeTab === 'custom' && !isSearching && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenSaveModal}
+                    className="inline-flex items-center gap-1 rounded-md bg-spruce px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-spruce-hover"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Save Current Curve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowImport(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-hairline bg-panel px-2.5 py-1.5 text-xs font-medium text-ink-primary"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Import AutoEQ
+                  </button>
+                </>
+              )}
+              {isSearching && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="rounded-md border border-hairline bg-panel px-3 py-1.5 text-xs font-medium text-ink-primary"
+                >
+                  Clear Search
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+            {filteredPresets.map((preset) => (
+              <PresetRow
+                key={preset.id}
+                preset={preset}
+                isActive={preset.id === activePresetId}
+                isDirty={isDirty}
+                isFavorite={favoriteSet.has(preset.id)}
+                isDeviceMatch={matchesConnectedDevice(preset)}
+                onSelect={onSelectPreset}
+                onToggleFavorite={toggleFavorite}
+                onDuplicate={(p) => {
+                  const copy = duplicatePreset(p);
+                  useToastStore
+                    .getState()
+                    .pushToast(`Duplicated "${copy.name}"`, { tone: 'success' });
+                }}
+                onExportTxt={handleExportTxt}
+                onRename={preset.isCustom ? renameCustomPreset : undefined}
+                onDelete={preset.isCustom ? handleDeleteWithUndo : undefined}
+              />
+            ))}
+          </ul>
+        )}
+      </aside>
+    );
+  }
+);
+
+PresetLibrary.displayName = 'PresetLibrary';

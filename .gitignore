@@ -1,22 +1,24 @@
 # Dependencies
 node_modules/
-.pnpm-store/
-
-# Build outputs
 dist/
-dist-ssr/
-*.local
+coverage/
 *.tsbuildinfo
-vite.config.js
-vite.config.d.ts
 
 # Tauri / Rust build artifacts
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/resources/*.exe
+src-tauri/resources/*.msi
 
-# Logs & OS files
-*.log
-.DS_Store
-Thumbs.db
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS files
 .vscode/
 .idea/
+.DS_Store
+Thumbs.db
+*.log
+*.local

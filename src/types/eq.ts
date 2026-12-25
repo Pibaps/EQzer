@@ -1,16 +1,54 @@
-export type FilterType = 'PK' | 'LS' | 'HS';
+export type FilterType = 'PK' | 'LS' | 'HS' | 'HP' | 'LP' | 'NO' | 'BP' | 'AP';
+
+export type ChannelTarget = 'all' | 'L' | 'R';
+
+export type ThemePreference = 'system' | 'light' | 'dark';
+
+export type GraphScaleDb = 6 | 12 | 18 | 24;
+
+export type SampleRateHz = 44100 | 48000 | 96000 | 192000;
+
+export const DEFAULT_SAMPLE_RATE: SampleRateHz = 48000;
+export const MIN_FREQ = 20;
+export const MAX_FREQ = 20000;
+export const MIN_GAIN = -24;
+export const MAX_GAIN = 24;
+export const MIN_Q = 0.1;
+export const MAX_Q = 18;
+export const PREAMP_MIN_DB = -30;
+export const PREAMP_MAX_DB = 12;
+export const MAX_BANDS = 31;
+export const DEFAULT_SAFETY_MARGIN_DB = 1.0;
+export const WINDOWS_CAUDIO_LIMITER_DB = -0.14;
+export const MAX_IMPORT_BYTES = 256 * 1024;
+export const MAX_AUDIO_FILE_BYTES = 250 * 1024 * 1024;
+
+export const FILTER_TYPE_META: Record<
+  FilterType,
+  { short: string; label: string; usesGain: boolean; apoCode: string }
+> = {
+  PK: { short: 'PK', label: 'Peaking Bell', usesGain: true, apoCode: 'PK' },
+  LS: { short: 'LS', label: 'Low Shelf', usesGain: true, apoCode: 'LSC' },
+  HS: { short: 'HS', label: 'High Shelf', usesGain: true, apoCode: 'HSC' },
+  HP: { short: 'HP', label: 'High-Pass (12 dB/oct)', usesGain: false, apoCode: 'HPQ' },
+  LP: { short: 'LP', label: 'Low-Pass (12 dB/oct)', usesGain: false, apoCode: 'LPQ' },
+  NO: { short: 'NO', label: 'Notch', usesGain: false, apoCode: 'NO' },
+  BP: { short: 'BP', label: 'Band-Pass', usesGain: false, apoCode: 'BP' },
+  AP: { short: 'AP', label: 'All-Pass', usesGain: false, apoCode: 'AP' },
+};
 
 export interface EqBand {
   id: string;
-  freq: number; // Hz (20 .. 20000)
-  gain: number; // dB (-15 .. +15)
-  q: number;    // Quality factor (0.2 .. 10)
+  freq: number; // Hz (MIN_FREQ .. MAX_FREQ)
+  gain: number; // dB (MIN_GAIN .. MAX_GAIN)
+  q: number; // Quality factor (MIN_Q .. MAX_Q)
   type: FilterType;
   enabled: boolean;
+  channel?: ChannelTarget; // defaults to 'all'
 }
 
 export type PresetCategory =
-  | 'inzone-h9-ii'
+  | 'headphones'
   | 'gaming'
   | 'music'
   | 'hardware'
@@ -32,14 +70,32 @@ export interface EqPreset {
   createdAt?: number;
 }
 
-export interface AudioDevice {
-  id: string;
-  name: string;
-  apoSelector: string; // e.g. "INZONE H9 II" or "all"
-  type: 'headset' | 'headphones' | 'speakers' | 'earbuds' | 'all';
+export interface EqSlotState {
+  presetId: string;
+  basePresetId: string | null;
+  isDirty: boolean;
+  bands: EqBand[];
+  autoPreamp: boolean;
+  manualPreamp: number;
+  channelBalanceDb: number; // -6 .. +6 dB (negative attenuates right, positive attenuates left)
+}
+
+export interface DeviceEqProfile {
+  deviceSelector: string;
+  deviceName: string;
   enabled: boolean;
   presetId: string;
-  isDefault?: boolean;
+  bands: EqBand[];
+  autoPreamp: boolean;
+  manualPreamp: number;
+  channelBalanceDb: number;
+}
+
+export interface AutoSwitchRule {
+  id: string;
+  processName: string; // e.g., "VALORANT-Win64-Shipping.exe", "cs2.exe"
+  presetId: string;
+  enabled: boolean;
 }
 
 export interface AudioDeviceInfo {
@@ -51,7 +107,11 @@ export interface AudioDeviceInfo {
   apoMode: string;
   enhancementsDisabled: boolean;
   isActive: boolean;
+  isDefault?: boolean;
+  sampleRate?: number;
 }
+
+export type ApoPlatform = 'windows' | 'web-preview' | 'unsupported-os';
 
 export interface ApoStatus {
   installed: boolean;
@@ -66,24 +126,8 @@ export interface ApoStatus {
   devices: AudioDeviceInfo[];
   detectedDevices: string[];
   warnings: string[];
-  platform: 'windows' | 'web-preview';
+  platform: ApoPlatform;
   message: string;
-}
-
-export const PREAMP_MIN_DB = -18;
-export const PREAMP_MAX_DB = 6;
-
-export interface EqState {
-  masterEnabled: boolean;
-  autoPreamp: boolean;
-  manualPreamp: number;
-  activeSlot: 'A' | 'B';
-  activePresetId: string;
-  selectedDeviceSelector: string; // 'all' or device substring for Equalizer APO Device: selector
-  bandsA: EqBand[];
-  bandsB: EqBand[];
-  customPresets: EqPreset[];
-  favorites: string[];
 }
 
 export const STANDARD_10_FREQS = [
@@ -102,6 +146,7 @@ export function makeBandsFromGains(gains: readonly number[], defaultQ = 1.41): E
       q,
       type,
       enabled: true,
+      channel: 'all',
     };
   });
 }
@@ -110,10 +155,10 @@ export const CATEGORY_META: Record<
   PresetCategory,
   { label: string; shortLabel: string; description: string }
 > = {
-  'inzone-h9-ii': {
-    label: 'Sony INZONE H9 II',
-    shortLabel: 'INZONE H9 II',
-    description: 'Curated tunings tailored for the Sony INZONE H9 II 30mm warm drivers.',
+  headphones: {
+    label: 'Headphone Models',
+    shortLabel: 'Headphones',
+    description: 'Model-specific parametric corrections inspired by measured headphone responses.',
   },
   gaming: {
     label: 'Gaming',
@@ -121,23 +166,23 @@ export const CATEGORY_META: Record<
     description: 'Positional footsteps, immersive RPGs, and competitive clarity.',
   },
   music: {
-    label: 'Music',
+    label: 'Music & Reference',
     shortLabel: 'Music',
-    description: 'Balanced studio and genre-specific musical profiles.',
+    description: 'Balanced studio and genre-specific musical tonal profiles.',
   },
   hardware: {
     label: 'Speakers & Hardware',
     shortLabel: 'Hardware',
-    description: 'Rescue laptop speakers, nearfield monitors, and open/closed-back cans.',
+    description: 'Laptop speaker protection, nearfield monitors, and desktop speakers.',
   },
   utility: {
-    label: 'Utility & Movies',
+    label: 'Utility & Cinema',
     shortLabel: 'Utility',
     description: 'Late-night loudness, fatigue reduction, cinema, and voice clarity.',
   },
   custom: {
     label: 'My Presets',
     shortLabel: 'Custom',
-    description: 'Your personal saved EQ profiles.',
+    description: 'Your personal saved and imported EQ profiles.',
   },
 };

@@ -1,18 +1,47 @@
 [package]
 name = "eqzer"
-version = "1.4.0"
-description = "EQzer — Premium zero-hijack equalizer for Windows 11"
+version = "1.5.0"
+description = "EQzer — Zero-hijack parametric equalizer for Windows 11"
 authors = ["EQzer Contributors"]
+license = "MIT"
+repository = "https://github.com/Pibaps/EQzer"
 edition = "2021"
+rust-version = "1.77"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-log = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2"
+tempfile = "3"
+encoding_rs = "0.8"
+url = "2"
+log = "0.4"
 open = "5"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Services",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
