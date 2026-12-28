@@ -5,6 +5,7 @@ use thiserror::Error;
 #[derive(Debug, Error, Serialize)]
 #[serde(tag = "code", content = "details")]
 pub enum AppError {
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     #[error("Unsupported operating system: {0}")]
     UnsupportedOs(String),
 

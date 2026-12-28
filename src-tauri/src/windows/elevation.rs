@@ -292,6 +292,7 @@ pub fn apply_user_acl_native(
 /// 2. Stop `AudioEndpointBuilder`
 /// 3. Start `AudioEndpointBuilder` (dependency first)
 /// 4. Start `Audiosrv`
+///
 /// Zero PowerShell spawns.
 #[cfg(target_os = "windows")]
 pub fn restart_audio_services_native() -> Result<(), AppError> {
@@ -479,7 +480,7 @@ pub fn maybe_run_elevated_helper() -> Option<i32> {
                 "Unknown helper action: {action}"
             ))),
         };
-        return Some(if result.is_ok() { 0 } else { 1 });
+        Some(if result.is_ok() { 0 } else { 1 })
     }
 
     #[cfg(not(target_os = "windows"))]
