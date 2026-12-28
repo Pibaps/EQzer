@@ -1,9 +1,4 @@
-import {
-  DEFAULT_SAFETY_MARGIN_DB,
-  EqBand,
-  PREAMP_MAX_DB,
-  PREAMP_MIN_DB,
-} from '../types/eq';
+import { DEFAULT_SAFETY_MARGIN_DB, EqBand, PREAMP_MAX_DB, PREAMP_MIN_DB } from '../types/eq';
 import { clamp, computeAutoPreampDb, computeBiquadCoeffs } from './dsp';
 
 export type AuditionMode = 'off' | 'pink' | 'white' | 'sine' | 'sweep' | 'chord' | 'file';
@@ -21,6 +16,7 @@ export interface AuditionOptions {
   bypassWebAudioEq?: boolean;
   soloBandId?: string | null;
   loudnessOffsetDb?: number;
+  channelBalanceDb?: number;
 }
 
 export interface FilePlaybackState {
@@ -36,6 +32,7 @@ const RAMP_SEC = 0.02;
  * Studio-grade Web Audio API audition engine with:
  * - Zero Double-EQ guard when Equalizer APO is active on Windows
  * - Exact RBJ IIRFilterNode parity for shelving/parametric filters (fixes Web Audio BiquadFilterNode Q bug)
+ * - True independent L/R stereo routing & balance attenuation via ChannelSplitter/ChannelMerger
  * - APO-aligned DSP order: source -> preamp -> filters -> analyser -> masterGain -> destination
  * - Smooth 20 ms fade ramps to prevent clicks and pops
  * - Stereo Pink Noise, White Noise, Pure Sine (adjustable), Log Sine Sweep, Warm Chord, and Local File transport
@@ -53,6 +50,7 @@ export class AuditionEngine {
   private analyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
   private mode: AuditionMode = 'off';
+  private onModeChange: ((mode: AuditionMode) => void) | null = null;
   private chordOscs: OscillatorNode[] = [];
   private sineOsc: OscillatorNode | null = null;
   private sineFreq = 1000;
@@ -65,9 +63,23 @@ export class AuditionEngine {
   private fftData: Float32Array<ArrayBuffer> | null = null;
   private timeData: Float32Array<ArrayBuffer> | null = null;
   private lastFilterSignature = '';
+  private chainConnected = false;
+
+  public setOnModeChange(cb: ((mode: AuditionMode) => void) | null) {
+    this.onModeChange = cb;
+  }
+
+  private setMode(next: AuditionMode) {
+    if (this.mode !== next) {
+      this.mode = next;
+      this.onModeChange?.(next);
+    }
+  }
 
   private computeEffectivePreamp(opts: AuditionOptions): number {
-    if (!opts.enabled || opts.bypassWebAudioEq) return opts.loudnessOffsetDb ?? 0;
+    // True bypass when Master EQ is OFF — never apply loudness match offset while bypassed
+    if (!opts.enabled) return 0;
+    if (opts.bypassWebAudioEq) return opts.loudnessOffsetDb ?? 0;
     const sr = this.ctx?.sampleRate ?? 48000;
     const rawPreamp = opts.autoPreamp
       ? computeAutoPreampDb(opts.bands, opts.safetyMarginDb ?? DEFAULT_SAFETY_MARGIN_DB, sr)
@@ -217,16 +229,35 @@ export class AuditionEngine {
   }
 
   private computeFilterSignature(opts: AuditionOptions): string {
-    if (!opts.enabled || opts.bypassWebAudioEq) {
-      return opts.soloBandId ? `solo:${opts.soloBandId}` : 'bypass';
-    }
     if (opts.soloBandId) {
       const solo = opts.bands.find((b) => b.id === opts.soloBandId);
-      return solo ? `solo:${solo.freq.toFixed(1)}:${solo.q.toFixed(2)}` : 'bypass';
+      if (solo) {
+        return `solo:${solo.id}:${solo.freq.toFixed(1)}:${solo.q.toFixed(2)}`;
+      }
     }
-    return opts.bands
-      .map((b) => `${b.enabled ? 1 : 0}:${b.type}:${b.freq.toFixed(1)}:${b.gain.toFixed(2)}:${b.q.toFixed(2)}`)
+    if (!opts.enabled || opts.bypassWebAudioEq) {
+      return 'bypass';
+    }
+    const bal = clamp(opts.channelBalanceDb ?? 0, -6, 6).toFixed(1);
+    const bandSig = opts.bands
+      .map(
+        (b) =>
+          `${b.enabled ? 1 : 0}:${b.channel ?? 'all'}:${b.type}:${b.freq.toFixed(1)}:${b.gain.toFixed(2)}:${b.q.toFixed(2)}`
+      )
       .join('|');
+    return `bal:${bal}|${bandSig}`;
+  }
+
+  private chainSerial(input: AudioNode, nodes: AudioNode[], output: AudioNode) {
+    if (nodes.length === 0) {
+      input.connect(output);
+      return;
+    }
+    input.connect(nodes[0]);
+    for (let i = 0; i < nodes.length - 1; i++) {
+      nodes[i].connect(nodes[i + 1]);
+    }
+    nodes[nodes.length - 1].connect(output);
   }
 
   private rebuildFilterChain(opts: AuditionOptions) {
@@ -237,7 +268,7 @@ export class AuditionEngine {
     this.preampNode.gain.setTargetAtTime(Math.pow(10, effectivePreamp / 20), now, RAMP_SEC);
 
     const sig = this.computeFilterSignature(opts);
-    if (sig === this.lastFilterSignature && this.filters.length > 0) {
+    if (sig === this.lastFilterSignature && this.chainConnected) {
       return;
     }
     this.lastFilterSignature = sig;
@@ -255,6 +286,7 @@ export class AuditionEngine {
       }
     }
     this.filters = [];
+    this.chainConnected = true;
 
     // Solo band mode: isolate frequency band with a bandpass filter
     if (opts.soloBandId) {
@@ -275,28 +307,84 @@ export class AuditionEngine {
     }
 
     // If bypassed or Equalizer APO is active on Windows, route directly without double-EQ
-    if (!opts.enabled || opts.bypassWebAudioEq || opts.bands.length === 0) {
+    if (!opts.enabled || opts.bypassWebAudioEq) {
       this.preampNode.connect(this.fadeGain);
       return;
     }
 
-    for (const band of opts.bands) {
-      if (!band.enabled) continue;
+    const activeBands = opts.bands.filter((b) => b.enabled);
+    const balance = clamp(opts.channelBalanceDb ?? 0, -6, 6);
+    const hasBalance = Math.abs(balance) >= 0.05;
+    const hasSplit = activeBands.some((b) => b.channel === 'L' || b.channel === 'R');
+
+    // Stereo split path when per-channel L/R bands or balance attenuation are active
+    if (
+      (hasSplit || hasBalance) &&
+      typeof this.ctx.createChannelSplitter === 'function' &&
+      typeof this.ctx.createChannelMerger === 'function'
+    ) {
+      const allNodes: AudioNode[] = [];
+      for (const band of activeBands) {
+        if (!band.channel || band.channel === 'all') {
+          const node = this.buildFilterNode(this.ctx, band);
+          if (node) {
+            allNodes.push(node);
+            this.filters.push(node);
+          }
+        }
+      }
+
+      const splitter = this.ctx.createChannelSplitter(2);
+      const merger = this.ctx.createChannelMerger(2);
+      const leftGain = this.ctx.createGain();
+      const rightGain = this.ctx.createGain();
+      leftGain.gain.value = balance > 0 ? Math.pow(10, -balance / 20) : 1;
+      rightGain.gain.value = balance < 0 ? Math.pow(10, balance / 20) : 1;
+      this.filters.push(splitter, merger, leftGain, rightGain);
+
+      this.chainSerial(this.preampNode, allNodes, splitter);
+
+      const leftNodes: AudioNode[] = [leftGain];
+      const rightNodes: AudioNode[] = [rightGain];
+      for (const band of activeBands) {
+        if (band.channel === 'L') {
+          const node = this.buildFilterNode(this.ctx, band);
+          if (node) {
+            leftNodes.push(node);
+            this.filters.push(node);
+          }
+        } else if (band.channel === 'R') {
+          const node = this.buildFilterNode(this.ctx, band);
+          if (node) {
+            rightNodes.push(node);
+            this.filters.push(node);
+          }
+        }
+      }
+
+      splitter.connect(leftNodes[0], 0);
+      for (let i = 0; i < leftNodes.length - 1; i++) {
+        leftNodes[i].connect(leftNodes[i + 1]);
+      }
+      leftNodes[leftNodes.length - 1].connect(merger, 0, 0);
+
+      splitter.connect(rightNodes[0], 1);
+      for (let i = 0; i < rightNodes.length - 1; i++) {
+        rightNodes[i].connect(rightNodes[i + 1]);
+      }
+      rightNodes[rightNodes.length - 1].connect(merger, 0, 1);
+
+      merger.connect(this.fadeGain);
+      return;
+    }
+
+    for (const band of activeBands) {
       const node = this.buildFilterNode(this.ctx, band);
       if (node) this.filters.push(node);
     }
 
-    if (this.filters.length === 0) {
-      this.preampNode.connect(this.fadeGain);
-      return;
-    }
-
     // APO-aligned DSP order: preamp -> filter chain -> fadeGain -> analyser -> masterGain
-    this.preampNode.connect(this.filters[0]);
-    for (let i = 0; i < this.filters.length - 1; i++) {
-      this.filters[i].connect(this.filters[i + 1]);
-    }
-    this.filters[this.filters.length - 1].connect(this.fadeGain);
+    this.chainSerial(this.preampNode, this.filters, this.fadeGain);
   }
 
   private fadeIn(ctx: AudioContext) {
@@ -376,7 +464,7 @@ export class AuditionEngine {
         this.fileName = null;
       }
     }
-    this.mode = 'off';
+    this.setMode('off');
   }
 
   private normalizeOptions(
@@ -417,7 +505,7 @@ export class AuditionEngine {
     this.fadeIn(ctx);
     noise.start();
     this.sourceNode = noise;
-    this.mode = 'pink';
+    this.setMode('pink');
   }
 
   public async startWhiteNoise(opts: AuditionOptions) {
@@ -435,7 +523,7 @@ export class AuditionEngine {
     this.fadeIn(ctx);
     noise.start();
     this.sourceNode = noise;
-    this.mode = 'white';
+    this.setMode('white');
   }
 
   public async startSineTone(freqHz: number, opts: AuditionOptions) {
@@ -458,7 +546,7 @@ export class AuditionEngine {
     this.sineOsc = osc;
     this.sourceNode = osc;
     this.auxNodes.push(g);
-    this.mode = 'sine';
+    this.setMode('sine');
   }
 
   public setSineFreq(freqHz: number) {
@@ -500,7 +588,7 @@ export class AuditionEngine {
     };
     this.sourceNode = osc;
     this.auxNodes.push(g);
-    this.mode = 'sweep';
+    this.setMode('sweep');
   }
 
   public async startWarmChord(
@@ -537,7 +625,7 @@ export class AuditionEngine {
     this.connectSource(mix);
     this.fadeIn(ctx);
     this.sourceNode = mix;
-    this.mode = 'chord';
+    this.setMode('chord');
   }
 
   public async startFile(
@@ -573,7 +661,7 @@ export class AuditionEngine {
       this.connectSource(this.mediaSource);
     }
     this.fadeIn(ctx);
-    this.mode = 'file';
+    this.setMode('file');
     try {
       await mediaEl.play();
       if (seq !== this.playSeq) {
@@ -672,6 +760,7 @@ export class AuditionEngine {
   }
 
   public dispose() {
+    this.onModeChange = null;
     this.stop(true);
     for (const f of this.filters) {
       try {
@@ -682,6 +771,7 @@ export class AuditionEngine {
     }
     this.filters = [];
     this.lastFilterSignature = '';
+    this.chainConnected = false;
     if (this.mediaSource) {
       try {
         this.mediaSource.disconnect();

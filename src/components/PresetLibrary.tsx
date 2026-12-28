@@ -12,12 +12,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {
-  CATEGORY_META,
-  EqBand,
-  EqPreset,
-  PresetCategory,
-} from '../types/eq';
+import { CATEGORY_META, EqBand, EqPreset, MAX_IMPORT_BYTES, PresetCategory } from '../types/eq';
+import { BUILT_IN_PRESETS } from '../data/presets';
 import { generateApoConfig, parseApoConfig } from '../audio/apoConfig';
 import { computeAutoPreampDb, computeCurvePoints } from '../audio/dsp';
 import { sanitizePreset } from '../services/persistence';
@@ -47,22 +43,29 @@ const TABS: { id: LibraryTab; label: string }[] = [
 
 /**
  * Bipolar SVG sparkline centered around 0 dB.
- * Flat 0 dB renders as a clean center line; boosts rise above in spruce, cuts dip below in cut-amber.
+ * Flat 0 dB renders as a clean center line; net-boost profiles emphasize spruce, net-cut profiles emphasize cut-amber.
  */
 const BipolarSparkline: React.FC<{ bands: EqBand[] }> = React.memo(({ bands }) => {
-  const path = useMemo(() => {
+  const { path, strokeColor } = useMemo(() => {
     const pts = computeCurvePoints(bands, 32, 48000);
     const w = 68;
     const h = 22;
     const mid = h / 2;
-    return pts
+    let sumDb = 0;
+    let maxAbs = 0;
+    const d = pts
       .map((pt, i) => {
+        sumDb += pt.db;
+        maxAbs = Math.max(maxAbs, Math.abs(pt.db));
         const x = (i / (pts.length - 1)) * w;
         const clamped = Math.max(-10, Math.min(10, pt.db));
         const y = mid - (clamped / 10) * (mid - 2);
         return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
       })
       .join(' ');
+    const color =
+      maxAbs < 0.2 ? 'var(--ink-muted)' : sumDb < -1 ? 'var(--accent-cut)' : 'var(--accent-spruce)';
+    return { path: d, strokeColor: color };
   }, [bands]);
 
   return (
@@ -73,8 +76,16 @@ const BipolarSparkline: React.FC<{ bands: EqBand[] }> = React.memo(({ bands }) =
       aria-hidden="true"
       className="shrink-0 overflow-visible"
     >
-      <line x1={0} y1={11} x2={68} y2={11} stroke="currentColor" strokeOpacity={0.22} strokeWidth={1} />
-      <path d={path} fill="none" stroke="var(--accent-spruce)" strokeWidth={1.6} strokeLinejoin="round" />
+      <line
+        x1={0}
+        y1={11}
+        x2={68}
+        y2={11}
+        stroke="currentColor"
+        strokeOpacity={0.22}
+        strokeWidth={1}
+      />
+      <path d={path} fill="none" stroke={strokeColor} strokeWidth={1.6} strokeLinejoin="round" />
     </svg>
   );
 });
@@ -169,9 +180,7 @@ const PresetRow: React.FC<PresetRowProps> = React.memo(
             <span className="rounded bg-well px-1.5 py-0.5 font-mono-num text-[11px] text-ink-secondary">
               {CATEGORY_META[preset.category].shortLabel}
             </span>
-            <span className="font-mono-num text-[11px] text-ink-muted">
-              {preset.bands.length}b
-            </span>
+            <span className="font-mono-num text-[11px] text-ink-muted">{preset.bands.length}b</span>
             {isDeviceMatch && (
               <span className="inline-flex items-center gap-0.5 rounded bg-[var(--status-ok-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--status-ok)]">
                 <Sparkles className="h-2.5 w-2.5" />
@@ -186,10 +195,14 @@ const PresetRow: React.FC<PresetRowProps> = React.memo(
               type="button"
               onClick={() => onToggleFavorite(preset.id)}
               aria-pressed={isFavorite}
-              aria-label={isFavorite ? `Remove ${preset.name} from favorites` : `Favorite ${preset.name}`}
+              aria-label={
+                isFavorite ? `Remove ${preset.name} from favorites` : `Favorite ${preset.name}`
+              }
               title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
               className={`rounded p-1 hover:bg-well ${
-                isFavorite ? 'text-[var(--status-warning)]' : 'text-ink-muted hover:text-ink-primary'
+                isFavorite
+                  ? 'text-[var(--status-warning)]'
+                  : 'text-ink-muted hover:text-ink-primary'
               }`}
             >
               <Star className={`h-3.5 w-3.5 ${isFavorite ? 'fill-current' : ''}`} />
@@ -267,11 +280,7 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = React.memo(
     const [isDraggingFile, setIsDraggingFile] = useState(false);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-    const allPresets = useMemo(
-      () => useEqStore.getState().getAllPresets(),
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      [customPresets]
-    );
+    const allPresets = useMemo(() => [...customPresets, ...BUILT_IN_PRESETS], [customPresets]);
 
     const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
 
@@ -292,7 +301,8 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = React.memo(
       const q = search.trim().toLowerCase();
       const list = allPresets.filter((p) => {
         if (q) {
-          const hay = `${p.name} ${p.subtitle} ${p.description} ${p.tags.join(' ')} ${p.recommendedDevice ?? ''}`.toLowerCase();
+          const hay =
+            `${p.name} ${p.subtitle} ${p.description} ${p.tags.join(' ')} ${p.recommendedDevice ?? ''}`.toLowerCase();
           return hay.includes(q);
         }
         if (activeTab === 'all') return true;
@@ -369,7 +379,9 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = React.memo(
           const parsed = JSON.parse(raw) as unknown;
           const items = Array.isArray(parsed)
             ? parsed
-            : parsed && typeof parsed === 'object' && Array.isArray((parsed as { presets?: unknown[] }).presets)
+            : parsed &&
+                typeof parsed === 'object' &&
+                Array.isArray((parsed as { presets?: unknown[] }).presets)
               ? (parsed as { presets: unknown[] }).presets
               : [];
           const valid = items
@@ -434,9 +446,22 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = React.memo(
     };
 
     const handleFileLoad = async (file: File) => {
-      const text = await file.text();
-      const baseName = file.name.replace(/\.(txt|peace|json)$/i, '');
-      processImportedContent(text, baseName);
+      if (file.size > MAX_IMPORT_BYTES) {
+        const msg = `File "${file.name}" exceeds ${Math.round(MAX_IMPORT_BYTES / 1024)} KB import limit.`;
+        setImportError(msg);
+        setShowImport(true);
+        useToastStore.getState().pushToast(msg, { tone: 'error' });
+        return;
+      }
+      try {
+        const text = await file.text();
+        const baseName = file.name.replace(/\.(txt|peace|json)$/i, '');
+        processImportedContent(text, baseName);
+      } catch {
+        const msg = `Unable to read file "${file.name}".`;
+        setImportError(msg);
+        useToastStore.getState().pushToast(msg, { tone: 'error' });
+      }
     };
 
     return (
@@ -449,7 +474,11 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = React.memo(
           e.preventDefault();
           setIsDraggingFile(true);
         }}
-        onDragLeave={() => setIsDraggingFile(false)}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsDraggingFile(false);
+          }
+        }}
         onDrop={(e) => {
           e.preventDefault();
           setIsDraggingFile(false);
@@ -579,7 +608,7 @@ export const PresetLibrary: React.FC<PresetLibraryProps> = React.memo(
           <input
             type="search"
             aria-label="Search presets"
-            placeholder="Search headphones, games, genres..."
+            placeholder="Search presets, games, gear…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-8 w-full rounded-md border border-hairline bg-well pr-7 pl-8 text-xs text-ink-primary placeholder:text-ink-muted"

@@ -77,9 +77,7 @@ describe('DSP engine — RBJ biquads & headroom', () => {
   });
 
   it('handles narrow high-Q peaks without missing them on the 512-point grid', () => {
-    const narrow: EqBand[] = [
-      { id: 'b0', freq: 3456, gain: 8, q: 16, type: 'PK', enabled: true },
-    ];
+    const narrow: EqBand[] = [{ id: 'b0', freq: 3456, gain: 8, q: 16, type: 'PK', enabled: true }];
     expect(computePeakBoostDb(narrow, 48000)).toBeCloseTo(8, 1);
   });
 
@@ -94,5 +92,27 @@ describe('DSP engine — RBJ biquads & headroom', () => {
     const pts = computeCurvePoints(makeBandsFromGains([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 64, 48000);
     expect(pts).toHaveLength(64);
     expect(pts.every((p) => Math.abs(p.db) < 0.001)).toBe(true);
+  });
+
+  it('evaluates Left and Right channels independently so opposite L/R boosts never cancel or double-count', () => {
+    const oppositeLR: EqBand[] = [
+      { id: 'l1', freq: 1000, gain: 6, q: 1.41, type: 'PK', enabled: true, channel: 'L' },
+      { id: 'r1', freq: 1000, gain: -6, q: 1.41, type: 'PK', enabled: true, channel: 'R' },
+    ];
+    // Left channel boosts +6 dB; must NOT cancel with Right channel's -6 dB!
+    expect(computePeakBoostDb(oppositeLR, 48000)).toBeCloseTo(6, 1);
+    expect(detectClippingRisk(oppositeLR, 0, 48000).isClipping).toBe(true);
+
+    const symmetricLR: EqBand[] = [
+      { id: 'l1', freq: 1000, gain: 6, q: 1.41, type: 'PK', enabled: true, channel: 'L' },
+      { id: 'r1', freq: 1000, gain: 6, q: 1.41, type: 'PK', enabled: true, channel: 'R' },
+    ];
+    // Must NOT sum to +12 dB across channels
+    expect(computePeakBoostDb(symmetricLR, 48000)).toBeCloseTo(6, 1);
+
+    const curveL = computeCurvePoints(oppositeLR, 64, 48000, 'L');
+    const curveR = computeCurvePoints(oppositeLR, 64, 48000, 'R');
+    expect(Math.max(...curveL.map((p) => p.db))).toBeGreaterThan(5);
+    expect(Math.min(...curveR.map((p) => p.db))).toBeLessThan(-5);
   });
 });

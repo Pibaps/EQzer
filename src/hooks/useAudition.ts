@@ -30,7 +30,9 @@ export function useAudition(bypassWebAudioEq: boolean) {
 
   const getEngine = useCallback(() => {
     if (!engineRef.current) {
-      engineRef.current = new AuditionEngine();
+      const engine = new AuditionEngine();
+      engine.setOnModeChange((nextMode) => setMode(nextMode));
+      engineRef.current = engine;
     }
     return engineRef.current;
   }, []);
@@ -58,11 +60,13 @@ export function useAudition(bypassWebAudioEq: boolean) {
       bypassWebAudioEq,
       soloBandId,
       loudnessOffsetDb,
+      channelBalanceDb: currentSlot.channelBalanceDb,
     }),
     [
       currentSlot.bands,
       currentSlot.manualPreamp,
       currentSlot.autoPreamp,
+      currentSlot.channelBalanceDb,
       masterEnabled,
       safetyMarginDb,
       bypassWebAudioEq,
@@ -124,9 +128,7 @@ export function useAudition(bypassWebAudioEq: boolean) {
   const playFile = useCallback(
     async (file: File) => {
       if (file.size > MAX_AUDIO_FILE_BYTES) {
-        useToastStore
-          .getState()
-          .pushToast('Audio file exceeds 250 MB limit.', { tone: 'error' });
+        useToastStore.getState().pushToast('Audio file exceeds 250 MB limit.', { tone: 'error' });
         return;
       }
       if (file.type && !file.type.startsWith('audio/') && !file.type.startsWith('video/')) {
@@ -170,13 +172,10 @@ export function useAudition(bypassWebAudioEq: boolean) {
     [getEngine]
   );
 
-  const setSineFreq = useCallback(
-    (freq: number) => {
-      setSineFreqState(freq);
-      engineRef.current?.setSineFreq(freq);
-    },
-    []
-  );
+  const setSineFreq = useCallback((freq: number) => {
+    setSineFreqState(freq);
+    engineRef.current?.setSineFreq(freq);
+  }, []);
 
   return {
     engineRef,

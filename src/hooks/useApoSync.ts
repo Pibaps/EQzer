@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApoStatus } from '../types/eq';
+import { BUILT_IN_PRESETS } from '../data/presets';
 import { generateMultiDeviceApoConfig } from '../audio/apoConfig';
 import {
   applyApoConfig,
   getApoStatus,
+  getAutostartPreference,
   getForegroundProcessName,
   installApoInclude,
   setCloseToTrayPreference,
@@ -52,7 +54,7 @@ export function useApoSync() {
   const activePresetName = useMemo(() => {
     const found =
       customPresets.find((p) => p.id === currentSlot.presetId) ??
-      useEqStore.getState().getAllPresets().find((p) => p.id === currentSlot.presetId);
+      BUILT_IN_PRESETS.find((p) => p.id === currentSlot.presetId);
     const base = found?.name ?? 'Custom Tuning';
     return currentSlot.isDirty ? `${base} (Modified)` : base;
   }, [currentSlot.presetId, currentSlot.isDirty, customPresets]);
@@ -106,7 +108,7 @@ export function useApoSync() {
   const isMountedRef = useRef(true);
   const refreshInFlightRef = useRef(false);
   const lastFocusRefreshRef = useRef(0);
-  const lastAutoSwitchedProcessRef = useRef<string | null>(null);
+  const lastForegroundProcessRef = useRef<string | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -162,12 +164,27 @@ export function useApoSync() {
       );
     }, 40);
     return () => clearTimeout(timer);
-  }, [canSyncApo, effectiveConfigText, masterEnabled, activePresetName, audibleTestActive, enqueueWrite]);
+  }, [
+    canSyncApo,
+    effectiveConfigText,
+    masterEnabled,
+    activePresetName,
+    audibleTestActive,
+    enqueueWrite,
+  ]);
 
-  // Sync close-to-tray preference with Tauri backend & subscribe to tray menu events
+  // Sync close-to-tray preference with Tauri backend & pull real OS autostart status on mount
   useEffect(() => {
     void setCloseToTrayPreference(closeToTray);
   }, [closeToTray]);
+
+  useEffect(() => {
+    void getAutostartPreference().then((enabled) => {
+      if (enabled !== null && isMountedRef.current) {
+        useEqStore.getState().setAutostart(enabled);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
@@ -252,33 +269,40 @@ export function useApoSync() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshApoStatus]);
 
-  // Auto-Switch by foreground game/app process name on Windows
+  // Auto-Switch by foreground game/app process name on Windows (single-flight guarded)
   useEffect(() => {
     if (!autoSwitchEnabled || autoSwitchRules.length === 0) return;
     if (apoStatus?.platform !== 'windows') return;
 
+    let pollInFlight = false;
     const timer = setInterval(async () => {
-      const proc = await getForegroundProcessName();
-      if (!proc || !isMountedRef.current) return;
-      const normalized = proc.toLowerCase();
-      if (normalized === lastAutoSwitchedProcessRef.current) return;
+      if (pollInFlight) return;
+      pollInFlight = true;
+      try {
+        const proc = await getForegroundProcessName();
+        if (!proc || !isMountedRef.current) return;
+        const normalized = proc.toLowerCase();
+        if (normalized === lastForegroundProcessRef.current) return;
+        lastForegroundProcessRef.current = normalized;
 
-      const matchedRule = autoSwitchRules.find(
-        (r) => r.enabled && r.processName.toLowerCase() === normalized
-      );
-      if (!matchedRule) return;
+        const matchedRule = autoSwitchRules.find(
+          (r) => r.enabled && r.processName.toLowerCase() === normalized
+        );
+        if (!matchedRule) return;
 
-      const store = useEqStore.getState();
-      const targetPreset = store.getAllPresets().find((p) => p.id === matchedRule.presetId);
-      if (!targetPreset) return;
+        const store = useEqStore.getState();
+        const targetPreset = store.getAllPresets().find((p) => p.id === matchedRule.presetId);
+        if (!targetPreset) return;
 
-      lastAutoSwitchedProcessRef.current = normalized;
-      const active = store.getActiveSlotState();
-      if (active.presetId !== targetPreset.id) {
-        store.selectPreset(targetPreset);
-        useToastStore
-          .getState()
-          .pushToast(`Auto-switched to ${targetPreset.name} (${proc})`, { tone: 'info' });
+        const active = store.getActiveSlotState();
+        if (active.presetId !== targetPreset.id) {
+          store.selectPreset(targetPreset);
+          useToastStore
+            .getState()
+            .pushToast(`Auto-switched to ${targetPreset.name} (${proc})`, { tone: 'info' });
+        }
+      } finally {
+        pollInFlight = false;
       }
     }, AUTO_SWITCH_POLL_MS);
 

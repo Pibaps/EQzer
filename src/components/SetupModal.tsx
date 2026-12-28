@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApoStatus, SampleRateHz, ThemePreference } from '../types/eq';
+import { BUILT_IN_PRESETS } from '../data/presets';
 import {
   exportDiagnosticLogs,
   fixApoPermissions,
@@ -74,17 +75,26 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   onClose,
   onRefresh,
 }) => {
-  const allPresets = useEqStore.getState().getAllPresets();
+  const customPresets = useEqStore((s) => s.customPresets);
+  const selectedDeviceSelector = useEqStore((s) => s.selectedDeviceSelector);
+  const allPresets = useMemo(() => [...customPresets, ...BUILT_IN_PRESETS], [customPresets]);
   const [prevOpen, setPrevOpen] = useState(isOpen);
   const [tab, setTab] = useState<SetupTab>(initialTab);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showTechDetails, setShowTechDetails] = useState(false);
   const [copiedConfig, setCopiedConfig] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Auto-Switch form state
   const [newProcessName, setNewProcessName] = useState('');
   const [newRulePresetId, setNewRulePresetId] = useState(() => allPresets[0]?.id ?? '');
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Reset transient modal state only on closed -> open transition (preserves state across parent re-renders)
   if (isOpen !== prevOpen) {
@@ -122,13 +132,14 @@ export const SetupModal: React.FC<SetupModalProps> = ({
     key: string,
     fn: () => Promise<{ ok: boolean; message: string }>,
     refreshAfter = true
-  ) => {
+  ): Promise<{ ok: boolean; message: string }> => {
     setBusyAction(key);
     setActionMsg(null);
     try {
       const res = await fn();
       setActionMsg({ ok: res.ok, text: res.message });
       if (refreshAfter) await onRefresh();
+      return res;
     } finally {
       setBusyAction(null);
     }
@@ -138,7 +149,11 @@ export const SetupModal: React.FC<SetupModalProps> = ({
     try {
       await navigator.clipboard.writeText(configText);
       setCopiedConfig(true);
-      setTimeout(() => setCopiedConfig(false), 2000);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedConfig(false);
+      }, 2000);
     } catch {
       setActionMsg({ ok: false, text: 'Clipboard access was denied.' });
     }
@@ -157,7 +172,12 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   const isScanning = isLoadingStatus || apoStatus === null;
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} ariaLabelledBy="setup-modal-title" maxWidthClass="max-w-3xl">
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="setup-modal-title"
+      maxWidthClass="max-w-3xl"
+    >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-hairline px-4 py-3">
         <div>
@@ -406,6 +426,20 @@ export const SetupModal: React.FC<SetupModalProps> = ({
               </button>
             </div>
 
+            {selectedDeviceSelector === 'all' && deviceProfiles.some((p) => p.enabled) && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-ink-primary"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warning)]" />
+                <span>
+                  Primary target is currently set to <strong>All Output Devices</strong>. Select a
+                  specific primary device in the header so pinned profiles do not stack on top of
+                  the global EQ.
+                </span>
+              </div>
+            )}
+
             <div className="overflow-x-auto rounded-lg border border-hairline">
               <table className="w-full text-left text-xs">
                 <thead className="bg-well text-[11px] uppercase text-ink-muted">
@@ -547,7 +581,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 </span>
                 <input
                   type="text"
-                  placeholder="e.g., cs2.exe, VALORANT-Win64-Shipping.exe"
+                  placeholder="e.g., cs2.exe, valorant.exe"
                   value={newProcessName}
                   onChange={(e) => setNewProcessName(e.target.value)}
                   className="h-8 w-full rounded border border-hairline bg-panel px-2.5 font-mono-num text-xs text-ink-primary"
@@ -654,9 +688,12 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 onClick={() => void runAction('restart', restartAudioService)}
                 className="panel-well flex flex-col items-start gap-1 rounded-lg p-3 text-left hover:border-spruce"
               >
-                <span className="font-semibold text-ink-primary">Restart Windows Audio Service</span>
+                <span className="font-semibold text-ink-primary">
+                  Restart Windows Audio Service
+                </span>
                 <span className="text-[11px] text-ink-secondary">
-                  Briefly interrupts active playback (~2s) to reload audio drivers without rebooting.
+                  Briefly interrupts active playback (~2s) to reload audio drivers without
+                  rebooting.
                 </span>
               </button>
 
@@ -664,14 +701,19 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 type="button"
                 onClick={onToggleAudibleTest}
                 className={`panel-well flex flex-col items-start gap-1 rounded-lg p-3 text-left ${
-                  audibleTestActive ? 'border-[var(--status-danger)] bg-[var(--status-danger-bg)]' : 'hover:border-spruce'
+                  audibleTestActive
+                    ? 'border-[var(--status-danger)] bg-[var(--status-danger-bg)]'
+                    : 'hover:border-spruce'
                 }`}
               >
                 <span className="font-semibold text-ink-primary">
-                  {audibleTestActive ? 'Stop Audible Verification Test' : 'Run Audible Verification Test'}
+                  {audibleTestActive
+                    ? 'Stop Audible Verification Test'
+                    : 'Run Audible Verification Test'}
                 </span>
                 <span className="text-[11px] text-ink-secondary">
-                  Applies a temporary -12 dB low-pass filter so you can immediately hear if APO is active.
+                  Applies a temporary -12 dB low-pass filter so you can immediately hear if APO is
+                  active.
                 </span>
               </button>
 
@@ -767,7 +809,9 @@ export const SetupModal: React.FC<SetupModalProps> = ({
 
               <div className="panel-well space-y-2 rounded-lg p-3">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-ink-primary">Auto-Headroom Safety Margin</span>
+                  <span className="font-semibold text-ink-primary">
+                    Auto-Headroom Safety Margin
+                  </span>
                   <span className="font-mono-num font-semibold text-spruce">
                     {safetyMarginDb.toFixed(1)} dB
                   </span>
@@ -791,7 +835,9 @@ export const SetupModal: React.FC<SetupModalProps> = ({
               <div className="panel-well space-y-2.5 rounded-lg p-3">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="setting-close-to-tray" className="cursor-pointer">
-                    <span className="block font-semibold text-ink-primary">Close to System Tray</span>
+                    <span className="block font-semibold text-ink-primary">
+                      Close to System Tray
+                    </span>
                     <span className="text-[11px] text-ink-secondary">
                       Keep EQzer running quietly when closing the window.
                     </span>
@@ -816,10 +862,15 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                     id="setting-autostart"
                     type="checkbox"
                     checked={autostart}
+                    disabled={busyAction !== null}
                     onChange={(e) => {
                       const next = e.target.checked;
                       setAutostart(next);
-                      void runAction('autostart', () => setAutostartPreference(next), false);
+                      void runAction('autostart', () => setAutostartPreference(next), false).then(
+                        (res) => {
+                          if (!res.ok) setAutostart(!next);
+                        }
+                      );
                     }}
                     className="h-4 w-4 accent-[var(--accent-spruce)]"
                   />
@@ -828,7 +879,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
             </div>
 
             <div className="flex items-center justify-between border-t border-hairline pt-3 text-[11px] text-ink-muted">
-              <span>EQzer v1.5.0 · Zero-Hijack Parametric Equalizer</span>
+              <span>EQzer v{__APP_VERSION__} · Zero-Hijack Parametric Equalizer</span>
               <span>MIT License</span>
             </div>
           </div>

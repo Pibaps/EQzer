@@ -103,8 +103,7 @@ export function validateApoStatus(raw: unknown): ApoStatus {
     eqzerIncludeActive: Boolean(s.eqzerIncludeActive),
     hooked: Boolean(s.hooked),
     hasDeviceSelector: Boolean(s.hasDeviceSelector),
-    apoActiveDeviceCount:
-      typeof s.apoActiveDeviceCount === 'number' ? s.apoActiveDeviceCount : 0,
+    apoActiveDeviceCount: typeof s.apoActiveDeviceCount === 'number' ? s.apoActiveDeviceCount : 0,
     devices,
     detectedDevices: Array.isArray(s.detectedDevices)
       ? s.detectedDevices.filter((x): x is string => typeof x === 'string')
@@ -220,6 +219,16 @@ export async function openSoundSettings(): Promise<BridgeActionResult> {
 export async function setCloseToTrayPreference(enabled: boolean): Promise<BridgeActionResult> {
   if (!isTauriEnv()) return { ok: true, message: 'Preview mode' };
   return invokeAction('set_close_to_tray', { enabled });
+}
+
+export async function getAutostartPreference(): Promise<boolean | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    const res = await invokeTauri<boolean>('get_autostart', undefined, 4000);
+    return typeof res === 'boolean' ? res : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function setAutostartPreference(enabled: boolean): Promise<BridgeActionResult> {

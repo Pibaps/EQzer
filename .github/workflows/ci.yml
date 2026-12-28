@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   frontend:
-    name: Frontend Lint, Typecheck, Tests & Build
+    name: Frontend Lint, Format, Typecheck, Tests & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,6 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:version
+      - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:coverage
@@ -35,6 +37,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Install Tauri Linux system libraries

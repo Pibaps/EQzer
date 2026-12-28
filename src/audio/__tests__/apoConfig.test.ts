@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  generateApoConfig,
-  generateMultiDeviceApoConfig,
-  parseApoConfig,
-} from '../apoConfig';
+import { generateApoConfig, generateMultiDeviceApoConfig, parseApoConfig } from '../apoConfig';
 import { EqBand, MAX_BANDS, MAX_IMPORT_BYTES } from '../../types/eq';
 
 describe('APO Config Generator & Parser', () => {
@@ -125,5 +121,58 @@ describe('APO Config Generator & Parser', () => {
     const capped = parseApoConfig(manyLines);
     expect(capped.bands).toHaveLength(MAX_BANDS);
     expect(capped.warnings.some((w) => w.includes('Maximum'))).toBe(true);
+  });
+
+  it('preserves master preamp and channelBalanceDb on round-trip parse without corrupting preamp', () => {
+    const exported = generateApoConfig({
+      enabled: true,
+      preampDb: -4.5,
+      autoPreamp: false,
+      channelBalanceDb: -2.0,
+      deviceSelector: 'Studio DAC',
+      presetName: 'Balanced `Inject` Test\r\nEvil',
+      bands: [{ id: 'b0', freq: 1000, gain: 3.0, q: 1.41, type: 'PK', enabled: true }],
+    });
+    expect(exported).not.toContain('`');
+    const parsed = parseApoConfig(exported);
+    expect(parsed.preampDb).toBe(-4.5);
+    expect(parsed.channelBalanceDb).toBe(-2.0);
+  });
+
+  it('deduplicates multi-device blocks matching primary selector and preserves GraphicEQ endpoints', () => {
+    const txt = generateMultiDeviceApoConfig({
+      masterEnabled: true,
+      primary: {
+        enabled: true,
+        preampDb: -2,
+        autoPreamp: false,
+        deviceSelector: 'Headphones',
+        presetName: 'Main',
+        bands: [{ id: 'a', freq: 1000, gain: 2, q: 1.41, type: 'PK', enabled: true }],
+      },
+      extraDeviceProfiles: [
+        {
+          deviceSelector: 'headphones',
+          deviceName: 'Duplicate Headphones',
+          enabled: true,
+          presetId: 'dup',
+          bands: [{ id: 'b', freq: 500, gain: 1, q: 1.41, type: 'PK', enabled: true }],
+          autoPreamp: false,
+          manualPreamp: 0,
+          channelBalanceDb: 0,
+        },
+      ],
+    });
+    expect(txt.match(/^Device:/gm)).toHaveLength(1);
+
+    // 40-point GraphicEQ resampled to MAX_BANDS must keep both lowest (20 Hz) and highest (20000 Hz) endpoints
+    const pairs = Array.from({ length: 40 }, (_, i) => {
+      const f = i === 0 ? 20 : i === 39 ? 20000 : 25 + i * 400;
+      return `${f} 1.0`;
+    }).join('; ');
+    const resampled = parseApoConfig(`GraphicEQ: ${pairs}`);
+    expect(resampled.bands).toHaveLength(MAX_BANDS);
+    expect(resampled.bands[0].freq).toBe(20);
+    expect(resampled.bands[resampled.bands.length - 1].freq).toBe(20000);
   });
 });

@@ -1,11 +1,11 @@
-@import "tailwindcss";
-@import "@fontsource/ibm-plex-sans/400.css";
-@import "@fontsource/ibm-plex-sans/500.css";
-@import "@fontsource/ibm-plex-sans/600.css";
-@import "@fontsource/ibm-plex-sans/700.css";
-@import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
-@import "@fontsource/ibm-plex-mono/600.css";
+@import 'tailwindcss';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-sans/700.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource/ibm-plex-mono/600.css';
 
 @theme {
   --color-chassis: var(--bg-chassis);
@@ -98,7 +98,13 @@
     height: 100%;
     background-color: var(--bg-chassis);
     color: var(--ink-primary);
-    font-family: 'IBM Plex Sans', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family:
+      'IBM Plex Sans',
+      'Segoe UI Variable',
+      'Segoe UI',
+      system-ui,
+      -apple-system,
+      sans-serif;
     user-select: none;
     -webkit-user-select: none;
   }
@@ -226,7 +232,9 @@ input[type='range'].eq-range::-webkit-slider-thumb {
   background: var(--bg-elevated);
   border: 1.5px solid var(--ink-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
 }
 
 input[type='range'].eq-range:hover:not(:disabled)::-webkit-slider-thumb {
@@ -240,10 +248,4 @@ input[type='range'].eq-range::-moz-range-thumb {
   background: var(--bg-elevated);
   border: 1.5px solid var(--ink-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-}
-
-/* Dialog backdrop styling for native modal dialogs */
-dialog::backdrop {
-  background: rgba(12, 16, 14, 0.56);
-  backdrop-filter: blur(2px);
 }

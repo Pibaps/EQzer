@@ -10,11 +10,20 @@ interface ShortcutOptions {
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+function isInteractiveControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return true;
+  const role = target.getAttribute('role');
   return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
+    role === 'button' ||
+    role === 'switch' ||
+    role === 'tab' ||
+    role === 'slider' ||
+    role === 'checkbox'
   );
 }
 
@@ -23,7 +32,7 @@ function isEditableElement(target: EventTarget | null): boolean {
  * - Ctrl+Z: Undo
  * - Ctrl+Y / Ctrl+Shift+Z: Redo
  * - Ctrl+S: Save current preset
- * - Space: Toggle Master Bypass
+ * - Space: Toggle Master Bypass (when not focused on a button/interactive control)
  * - A / B: Switch between Slot A and Slot B
  */
 export function useKeyboardShortcuts({ onOpenSaveModal, disabled = false }: ShortcutOptions) {
@@ -62,6 +71,7 @@ export function useKeyboardShortcuts({ onOpenSaveModal, disabled = false }: Shor
       if (isEditableElement(e.target) || ctrlOrMeta || e.altKey) return;
 
       if (e.code === 'Space') {
+        if (isInteractiveControl(e.target)) return;
         e.preventDefault();
         useEqStore.getState().toggleMasterEnabled();
         return;

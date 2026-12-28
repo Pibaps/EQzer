@@ -47,13 +47,7 @@ export interface EqBand {
   channel?: ChannelTarget; // defaults to 'all'
 }
 
-export type PresetCategory =
-  | 'headphones'
-  | 'gaming'
-  | 'music'
-  | 'hardware'
-  | 'utility'
-  | 'custom';
+export type PresetCategory = 'headphones' | 'gaming' | 'music' | 'hardware' | 'utility' | 'custom';
 
 export interface EqPreset {
   id: string;
@@ -130,14 +124,11 @@ export interface ApoStatus {
   message: string;
 }
 
-export const STANDARD_10_FREQS = [
-  31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
-] as const;
+export const STANDARD_10_FREQS = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 
 export function makeBandsFromGains(gains: readonly number[], defaultQ = 1.41): EqBand[] {
   return STANDARD_10_FREQS.map((freq, idx) => {
-    const type: FilterType =
-      idx === 0 ? 'LS' : idx === STANDARD_10_FREQS.length - 1 ? 'HS' : 'PK';
+    const type: FilterType = idx === 0 ? 'LS' : idx === STANDARD_10_FREQS.length - 1 ? 'HS' : 'PK';
     const q = type === 'PK' ? defaultQ : 0.71;
     return {
       id: `band-${idx}`,

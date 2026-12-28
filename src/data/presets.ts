@@ -520,8 +520,7 @@ export const BUILT_IN_PRESETS: EqPreset[] = [
     name: 'De-Esser / Sibilance Relief',
     subtitle: 'Surgical 5–8 kHz Softening for Sensitive Ears',
     category: 'utility',
-    description:
-      'Attenuates harsh 5–8 kHz sibilance peaks without dulling the rest of the mix.',
+    description: 'Attenuates harsh 5–8 kHz sibilance peaks without dulling the rest of the mix.',
     tags: ['Sensitive', 'De-Esser', 'Comfort', 'Treble'],
     bands: parametric([
       { freq: 3800, gain: -1.5, q: 1.8, type: 'PK' },

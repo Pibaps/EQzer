@@ -13,6 +13,8 @@ interface ErrorBoundaryState {
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  private copyTimer: ReturnType<typeof setTimeout> | null = null;
+
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, error: null, copied: false };
@@ -26,6 +28,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     console.error('EQzer uncaught render error:', error, info.componentStack);
   }
 
+  override componentWillUnmount(): void {
+    if (this.copyTimer !== null) {
+      clearTimeout(this.copyTimer);
+      this.copyTimer = null;
+    }
+  }
+
   private handleCopyReport = async () => {
     const report = [
       'EQzer Crash Report',
@@ -36,7 +45,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     try {
       await navigator.clipboard.writeText(report);
       this.setState({ copied: true });
-      setTimeout(() => this.setState({ copied: false }), 2000);
+      if (this.copyTimer !== null) clearTimeout(this.copyTimer);
+      this.copyTimer = setTimeout(() => {
+        this.copyTimer = null;
+        this.setState({ copied: false });
+      }, 2000);
     } catch {
       // Clipboard unavailable
     }
@@ -54,10 +67,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
     return (
       <div className="flex min-h-screen items-center justify-center bg-chassis p-6 text-ink-primary">
-        <div
-          role="alert"
-          className="panel-plate w-full max-w-lg rounded-xl p-6 space-y-4"
-        >
+        <div role="alert" className="panel-plate w-full max-w-lg rounded-xl p-6 space-y-4">
           <div className="flex items-start gap-3">
             <div className="rounded-lg bg-[var(--status-danger-bg)] p-2.5 text-[var(--status-danger)]">
               <AlertTriangle className="h-5 w-5" />

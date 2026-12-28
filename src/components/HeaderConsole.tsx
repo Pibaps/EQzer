@@ -1,14 +1,5 @@
 import React from 'react';
-import {
-  Activity,
-  Copy,
-  Power,
-  Redo2,
-  Scale,
-  Settings2,
-  Speaker,
-  Undo2,
-} from 'lucide-react';
+import { Activity, Copy, Power, Redo2, Scale, Settings2, Speaker, Undo2 } from 'lucide-react';
 import { ApoStatus } from '../types/eq';
 import { useEqStore } from '../store/useEqStore';
 import { useToastStore } from '../hooks/useToast';
@@ -185,6 +176,12 @@ export const HeaderConsole: React.FC<HeaderConsoleProps> = React.memo(
               className="max-w-[180px] bg-transparent text-xs font-medium text-ink-primary"
             >
               <option value="all">All Output Devices</option>
+              {selectedDeviceSelector !== 'all' &&
+                !deviceOptions.some((d) => d.apoSelector === selectedDeviceSelector) && (
+                  <option value={selectedDeviceSelector}>
+                    {selectedDeviceSelector} (Disconnected)
+                  </option>
+                )}
               {deviceOptions.map((dev) => (
                 <option key={dev.id} value={dev.apoSelector}>
                   {dev.name}

@@ -112,16 +112,32 @@ class FakeAudioContext {
     return f;
   }
 
-  createOscillator() {
-    return new FakeOscillatorNode();
-  }
-
   createBufferSource() {
     return new FakeBufferSourceNode();
   }
 
   createAnalyser() {
     return new FakeAnalyserNode();
+  }
+
+  createdSplitters = 0;
+  createdMergers = 0;
+  createdOscillators: FakeOscillatorNode[] = [];
+
+  createChannelSplitter() {
+    this.createdSplitters++;
+    return new FakeNode();
+  }
+
+  createChannelMerger() {
+    this.createdMergers++;
+    return new FakeNode();
+  }
+
+  createOscillator() {
+    const o = new FakeOscillatorNode();
+    this.createdOscillators.push(o);
+    return o;
   }
 
   createBuffer(channels: number, length: number, sampleRate: number) {
@@ -180,6 +196,53 @@ describe('AuditionEngine', () => {
     });
     expect(engine.getMode()).toBe('pink');
     expect(latestCtx?.createdIIRFilters.length).toBe(0);
+    engine.dispose();
+  });
+
+  it('routes per-channel L/R bands and channelBalanceDb through ChannelSplitter/Merger', async () => {
+    const engine = new AuditionEngine();
+    await engine.startPinkNoise({
+      bands: [
+        { id: 'l1', freq: 1000, gain: 3, q: 1.41, type: 'PK', enabled: true, channel: 'L' },
+        { id: 'r1', freq: 4000, gain: -2, q: 1.41, type: 'PK', enabled: true, channel: 'R' },
+      ],
+      enabled: true,
+      preampDb: -3,
+      autoPreamp: false,
+      channelBalanceDb: -1.5,
+      bypassWebAudioEq: false,
+    });
+    expect(latestCtx?.createdSplitters).toBe(1);
+    expect(latestCtx?.createdMergers).toBe(1);
+    expect(latestCtx?.createdIIRFilters.length).toBe(2);
+    engine.dispose();
+  });
+
+  it('notifies onModeChange when log sweep ends naturally and ignores loudnessOffsetDb when bypassed', async () => {
+    const engine = new AuditionEngine();
+    const modes: string[] = [];
+    engine.setOnModeChange((m) => modes.push(m));
+
+    await engine.startLogSweep(
+      {
+        bands: makeBandsFromGains([4, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        enabled: false,
+        preampDb: -4,
+        autoPreamp: false,
+        loudnessOffsetDb: -3.5,
+      },
+      2
+    );
+    expect(engine.getMode()).toBe('sweep');
+    // When Master EQ is bypassed (enabled=false), preamp gain must be 1.0 (0 dB), ignoring loudnessOffsetDb
+    const preampNode = latestCtx?.createdGains[0];
+    expect(preampNode?.gain.value).toBeCloseTo(1, 5);
+
+    // Simulate oscillator natural completion
+    const sweepOsc = latestCtx?.createdOscillators[latestCtx.createdOscillators.length - 1];
+    sweepOsc?.onended?.();
+    expect(engine.getMode()).toBe('off');
+    expect(modes).toEqual(['sweep', 'off']);
     engine.dispose();
   });
 

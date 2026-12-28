@@ -21,12 +21,7 @@ import {
 } from '../types/eq';
 import { BUILT_IN_PRESETS } from '../data/presets';
 import { clamp, computeAutoPreampDb } from '../audio/dsp';
-import {
-  cloneBands,
-  loadState,
-  PersistedState,
-  saveStateNow,
-} from '../services/persistence';
+import { cloneBands, loadState, PersistedState, saveStateNow } from '../services/persistence';
 
 const MAX_UNDO_STACK = 50;
 
@@ -152,10 +147,12 @@ function extractPersistedState(s: EqStoreState): PersistedState {
 }
 
 const initialPersisted = loadState();
+const initialActiveSlot =
+  initialPersisted.activeSlot === 'B' ? initialPersisted.slotB : initialPersisted.slotA;
 
 export const useEqStore = create<EqStoreState>((set, get) => ({
   ...initialPersisted,
-  selectedBandId: initialPersisted.slotA.bands[0]?.id ?? null,
+  selectedBandId: initialActiveSlot.bands[0]?.id ?? null,
   soloBandId: null,
   past: [],
   future: [],
@@ -204,8 +201,7 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
 
   setSelectedDeviceSelector: (selector) => set({ selectedDeviceSelector: selector }),
   setSelectedBandId: (bandId) => set({ selectedBandId: bandId }),
-  setSoloBandId: (bandId) =>
-    set((s) => ({ soloBandId: s.soloBandId === bandId ? null : bandId })),
+  setSoloBandId: (bandId) => set((s) => ({ soloBandId: s.soloBandId === bandId ? null : bandId })),
 
   pushUndoSnapshot: () =>
     set((s) => ({
@@ -231,10 +227,7 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
             patch.gain !== undefined
               ? Math.round(clamp(patch.gain, MIN_GAIN, MAX_GAIN) * 10) / 10
               : b.gain,
-          q:
-            patch.q !== undefined
-              ? Math.round(clamp(patch.q, MIN_Q, MAX_Q) * 100) / 100
-              : b.q,
+          q: patch.q !== undefined ? Math.round(clamp(patch.q, MIN_Q, MAX_Q) * 100) / 100 : b.q,
           type: nextType,
           enabled: patch.enabled !== undefined ? patch.enabled : b.enabled,
           channel: nextChannel,
@@ -315,7 +308,10 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
           manualPreamp: enabled
             ? current.manualPreamp
             : computeAutoPreampDb(current.bands, s.safetyMarginDb, s.sampleRate),
+          isDirty: true,
         },
+        past: [...s.past.slice(-(MAX_UNDO_STACK - 1)), makeSnapshot(s)],
+        future: [],
       };
     }),
 
@@ -395,11 +391,15 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
     const previous = s.past[s.past.length - 1];
     const currentSnap = makeSnapshot(s);
     const targetSlot = previous.activeSlot === 'A' ? previous.slotA : previous.slotB;
+    const preservedSelected =
+      s.selectedBandId && targetSlot.bands.some((b) => b.id === s.selectedBandId)
+        ? s.selectedBandId
+        : (targetSlot.bands[0]?.id ?? null);
     set({
       activeSlot: previous.activeSlot,
       slotA: previous.slotA,
       slotB: previous.slotB,
-      selectedBandId: targetSlot.bands[0]?.id ?? null,
+      selectedBandId: preservedSelected,
       past: s.past.slice(0, -1),
       future: [...s.future.slice(-(MAX_UNDO_STACK - 1)), currentSnap],
     });
@@ -412,11 +412,15 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
     const next = s.future[s.future.length - 1];
     const currentSnap = makeSnapshot(s);
     const targetSlot = next.activeSlot === 'A' ? next.slotA : next.slotB;
+    const preservedSelected =
+      s.selectedBandId && targetSlot.bands.some((b) => b.id === s.selectedBandId)
+        ? s.selectedBandId
+        : (targetSlot.bands[0]?.id ?? null);
     set({
       activeSlot: next.activeSlot,
       slotA: next.slotA,
       slotB: next.slotB,
-      selectedBandId: targetSlot.bands[0]?.id ?? null,
+      selectedBandId: preservedSelected,
       past: [...s.past.slice(-(MAX_UNDO_STACK - 1)), currentSnap],
       future: s.future.slice(0, -1),
     });
@@ -522,9 +526,13 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
     const s = get();
     const target = s.customPresets.find((p) => p.id === presetId) ?? null;
     if (!target) return null;
+    const detachSlot = (slot: EqSlotState): EqSlotState =>
+      slot.basePresetId === presetId ? { ...slot, basePresetId: null, isDirty: true } : slot;
     set({
       customPresets: s.customPresets.filter((p) => p.id !== presetId),
       favorites: s.favorites.filter((f) => f !== presetId),
+      slotA: detachSlot(s.slotA),
+      slotB: detachSlot(s.slotB),
     });
     return target;
   },
@@ -540,13 +548,17 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
     if (presets.length === 0) return 0;
     const s = get();
     const existingIds = new Set(s.customPresets.map((p) => p.id));
-    const additions = presets.map((p) => ({
-      ...p,
-      id: existingIds.has(p.id) ? generateUniqueId('custom') : p.id,
-      category: 'custom' as const,
-      isCustom: true,
-      bands: cloneBands(p.bands),
-    }));
+    const additions = presets.map((p) => {
+      const nextId = existingIds.has(p.id) ? generateUniqueId('custom') : p.id;
+      existingIds.add(nextId);
+      return {
+        ...p,
+        id: nextId,
+        category: 'custom' as const,
+        isCustom: true,
+        bands: cloneBands(p.bands),
+      };
+    });
     set({ customPresets: [...additions, ...s.customPresets] });
     return additions.length;
   },
@@ -563,9 +575,7 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
       const exists = s.deviceProfiles.some((d) => d.deviceSelector === profile.deviceSelector);
       return {
         deviceProfiles: exists
-          ? s.deviceProfiles.map((d) =>
-              d.deviceSelector === profile.deviceSelector ? profile : d
-            )
+          ? s.deviceProfiles.map((d) => (d.deviceSelector === profile.deviceSelector ? profile : d))
           : [...s.deviceProfiles, profile],
       };
     }),
@@ -585,17 +595,31 @@ export const useEqStore = create<EqStoreState>((set, get) => ({
   setAutoSwitchEnabled: (enabled) => set({ autoSwitchEnabled: enabled }),
 
   addAutoSwitchRule: (processName, presetId) =>
-    set((s) => ({
-      autoSwitchRules: [
-        ...s.autoSwitchRules,
-        {
-          id: generateUniqueId('rule'),
-          processName: processName.trim(),
-          presetId,
-          enabled: true,
-        },
-      ],
-    })),
+    set((s) => {
+      const raw = processName.trim();
+      const base = raw.split(/[\\/]/).pop()?.trim() ?? '';
+      if (!base || !presetId.trim()) return s;
+      const lower = base.toLowerCase();
+      const existing = s.autoSwitchRules.find((r) => r.processName.toLowerCase() === lower);
+      if (existing) {
+        return {
+          autoSwitchRules: s.autoSwitchRules.map((r) =>
+            r.id === existing.id ? { ...r, processName: base, presetId, enabled: true } : r
+          ),
+        };
+      }
+      return {
+        autoSwitchRules: [
+          ...s.autoSwitchRules,
+          {
+            id: generateUniqueId('rule'),
+            processName: base,
+            presetId,
+            enabled: true,
+          },
+        ],
+      };
+    }),
 
   removeAutoSwitchRule: (ruleId) =>
     set((s) => ({

@@ -124,28 +124,17 @@ pub fn enumerate_registry_render_devices(
                     .contains(&EQAPO_CLSID.to_ascii_uppercase())
                 {
                     apo_installed = true;
-                    let lower_name = val_name.to_ascii_lowercase();
-                    if lower_name.ends_with(",1") || lower_name.ends_with(",2") {
-                        apo_mode = "LFX/GFX".to_string();
-                    } else {
-                        apo_mode = "SFX/EFX".to_string();
-                    }
+                    apo_mode = classify_apo_mode(&val_name).to_string();
                 }
             }
         }
 
         let is_default = default_device_id
-            .map(|id| {
-                id.to_ascii_lowercase()
-                    .contains(&subkey_name.to_ascii_lowercase())
-            })
+            .map(|id| endpoint_id_matches_guid(id, &subkey_name))
             .unwrap_or(false);
         let sample_rate = sample_rates
             .iter()
-            .find(|(k, _)| {
-                k.to_ascii_lowercase()
-                    .contains(&subkey_name.to_ascii_lowercase())
-            })
+            .find(|(k, _)| endpoint_id_matches_guid(k, &subkey_name))
             .map(|(_, &sr)| sr);
 
         devices.push(AudioDeviceInfo {
@@ -164,4 +153,61 @@ pub fn enumerate_registry_render_devices(
 
     devices.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.name.cmp(&b.name)));
     devices
+}
+
+/// Extracts the endpoint GUID from a Windows Core Audio ID (e.g. `{0.0.0.00000000}.{guid}`)
+/// and matches it case-insensitively against the MMDevices registry subkey GUID.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn endpoint_id_matches_guid(endpoint_id: &str, guid_subkey: &str) -> bool {
+    let tail = endpoint_id.rsplit('.').next().unwrap_or(endpoint_id).trim();
+    !tail.is_empty() && tail.eq_ignore_ascii_case(guid_subkey.trim())
+}
+
+/// Classifies an Equalizer APO FxProperties registry value suffix into `LFX/GFX` vs `SFX/EFX`
+/// (including Windows 11 22H2+ composite multi-APO keys `,13`, `,14`, `,15`).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn classify_apo_mode(val_name: &str) -> &'static str {
+    let lower = val_name.trim().to_ascii_lowercase();
+    if lower.ends_with(",1") || lower.ends_with(",2") {
+        "LFX/GFX"
+    } else {
+        "SFX/EFX"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_core_audio_endpoint_guid_exactly() {
+        assert!(endpoint_id_matches_guid(
+            "{0.0.0.00000000}.{eacd2258-fcac-4ff4-b36d-419e924a6d79}",
+            "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
+        ));
+        assert!(!endpoint_id_matches_guid(
+            "{0.0.0.00000000}.{eacd2258-fcac-4ff4-b36d-419e924a6d79}",
+            "{eacd2258}"
+        ));
+    }
+
+    #[test]
+    fn classifies_lfx_gfx_and_sfx_efx_keys() {
+        assert_eq!(
+            classify_apo_mode("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},1"),
+            "LFX/GFX"
+        );
+        assert_eq!(
+            classify_apo_mode("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2"),
+            "LFX/GFX"
+        );
+        assert_eq!(
+            classify_apo_mode("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"),
+            "SFX/EFX"
+        );
+        assert_eq!(
+            classify_apo_mode("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13"),
+            "SFX/EFX"
+        );
+    }
 }

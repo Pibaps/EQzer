@@ -11,7 +11,11 @@ describe('Built-in Presets Integrity', () => {
 
   it('guarantees ZERO built-in presets clip even when autoPreamp is disabled', () => {
     for (const preset of BUILT_IN_PRESETS) {
-      const { isClipping, peakAfterPreampDb } = detectClippingRisk(preset.bands, preset.preamp, 48000);
+      const { isClipping, peakAfterPreampDb } = detectClippingRisk(
+        preset.bands,
+        preset.preamp,
+        48000
+      );
       expect(
         isClipping,
         `Preset "${preset.id}" clips with peakAfterPreampDb=${peakAfterPreampDb} (preamp=${preset.preamp})`

@@ -49,7 +49,12 @@ describe('useEqStore — parametric, slots, Undo/Redo, CRUD, multi-device & auto
     expect(store.redo()).toBe(true);
 
     store.flattenActiveSlot();
-    expect(useEqStore.getState().getActiveSlotState().bands.every((b) => b.gain === 0)).toBe(true);
+    expect(
+      useEqStore
+        .getState()
+        .getActiveSlotState()
+        .bands.every((b) => b.gain === 0)
+    ).toBe(true);
 
     store.revertActiveSlot();
     expect(useEqStore.getState().getActiveSlotState().isDirty).toBe(false);
@@ -61,9 +66,9 @@ describe('useEqStore — parametric, slots, Undo/Redo, CRUD, multi-device & auto
     expect(useEqStore.getState().customPresets.some((p) => p.id === created.id)).toBe(true);
 
     store.renameCustomPreset(created.id, 'Renamed Custom');
-    expect(
-      useEqStore.getState().customPresets.find((p) => p.id === created.id)?.name
-    ).toBe('Renamed Custom');
+    expect(useEqStore.getState().customPresets.find((p) => p.id === created.id)?.name).toBe(
+      'Renamed Custom'
+    );
 
     expect(store.updateCustomPreset(created.id)).toBe(true);
 
@@ -90,7 +95,9 @@ describe('useEqStore — parametric, slots, Undo/Redo, CRUD, multi-device & auto
       channelBalanceDb: 0,
     });
     store.toggleDeviceProfile('Speakers');
-    expect(useEqStore.getState().deviceProfiles.find((d) => d.deviceSelector === 'Speakers')?.enabled).toBe(false);
+    expect(
+      useEqStore.getState().deviceProfiles.find((d) => d.deviceSelector === 'Speakers')?.enabled
+    ).toBe(false);
     store.removeDeviceProfile('Speakers');
     expect(useEqStore.getState().deviceProfiles).toHaveLength(0);
 
@@ -112,5 +119,32 @@ describe('useEqStore — parametric, slots, Undo/Redo, CRUD, multi-device & auto
     store.setMasterEnabled(false);
     store.toggleMasterEnabled();
     expect(useEqStore.getState().masterEnabled).toBe(true);
+  });
+
+  it('detaches dangling basePresetId on delete, deduplicates batch imports, and normalizes Auto-Switch rules', () => {
+    const store = useEqStore.getState();
+    const saved = store.saveCustomPreset('Temp Curve', 'Notes');
+    expect(useEqStore.getState().getActiveSlotState().basePresetId).toBe(saved.id);
+
+    store.deleteCustomPreset(saved.id);
+    expect(useEqStore.getState().getActiveSlotState().basePresetId).toBeNull();
+
+    // Importing two presets with the same ID in one batch must produce two unique IDs
+    const importedCount = store.importCustomPresets([
+      { ...saved, id: 'dup-batch-id', name: 'Batch 1' },
+      { ...saved, id: 'dup-batch-id', name: 'Batch 2' },
+    ]);
+    expect(importedCount).toBe(2);
+    const ids = useEqStore.getState().customPresets.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    // Full Windows paths normalize to basename and upsert case-insensitively
+    store.addAutoSwitchRule('C:\\Program Files\\Game\\Valorant.exe', BUILT_IN_PRESETS[0].id);
+    store.addAutoSwitchRule('valorant.exe', BUILT_IN_PRESETS[1].id);
+    const rules = useEqStore
+      .getState()
+      .autoSwitchRules.filter((r) => r.processName.toLowerCase() === 'valorant.exe');
+    expect(rules).toHaveLength(1);
+    expect(rules[0].presetId).toBe(BUILT_IN_PRESETS[1].id);
   });
 });

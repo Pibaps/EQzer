@@ -114,9 +114,7 @@ export const SavePresetModal: React.FC<SavePresetModalProps> = ({
           <X className="h-4 w-4" />
         </button>
       </div>
-      {isOpen && (
-        <SavePresetForm defaultDevice={defaultDevice} onClose={onClose} onSave={onSave} />
-      )}
+      {isOpen && <SavePresetForm defaultDevice={defaultDevice} onClose={onClose} onSave={onSave} />}
     </ModalDialog>
   );
 };

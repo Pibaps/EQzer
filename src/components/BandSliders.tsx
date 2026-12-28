@@ -64,17 +64,16 @@ const FaderColumn: React.FC<FaderColumnProps> = React.memo(
       [band.id, scaleDb, onUpdateBand]
     );
 
-    const pctFromTop = usesGain
-      ? clamp(((scaleDb - band.gain) / (2 * scaleDb)) * 100, 0, 100)
-      : 50;
+    const pctFromTop = usesGain ? clamp(((scaleDb - band.gain) / (2 * scaleDb)) * 100, 0, 100) : 50;
 
-    const valueColor = !band.enabled || !masterEnabled
-      ? 'text-ink-muted'
-      : band.gain > 0.05
-        ? 'text-spruce'
-        : band.gain < -0.05
-          ? 'text-cut'
-          : 'text-ink-secondary';
+    const valueColor =
+      !band.enabled || !masterEnabled
+        ? 'text-ink-muted'
+        : band.gain > 0.05
+          ? 'text-spruce'
+          : band.gain < -0.05
+            ? 'text-cut'
+            : 'text-ink-secondary';
 
     const commitDraft = () => {
       const parsed = parseFloat(draftVal.replace(',', '.'));

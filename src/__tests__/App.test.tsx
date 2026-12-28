@@ -81,4 +81,44 @@ describe('EQzer UI Components (Testing Library)', () => {
     // Tab must NOT reset!
     expect(screen.getByText(/Live Generated eqzer\.txt/i)).toBeInTheDocument();
   });
+
+  it('BandInspector accepts multi-digit frequency input without mid-keystroke clamping and supports Undo', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const freqInput = screen.getByLabelText('Band frequency in Hz') as HTMLInputElement;
+    await user.clear(freqInput);
+    await user.type(freqInput, '1500{Enter}');
+    expect(Number(freqInput.value)).toBe(1500);
+
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(
+      Number((screen.getByLabelText('Band frequency in Hz') as HTMLInputElement).value)
+    ).not.toBe(1500);
+  });
+
+  it('SetupModal rolls back Start with Windows checkbox when backend returns an error in preview mode', async () => {
+    const user = userEvent.setup();
+    render(
+      <SetupModal
+        isOpen={true}
+        initialTab="settings"
+        apoStatus={null}
+        isLoadingStatus={false}
+        apoHealthy={false}
+        syncError={null}
+        configText="# preview"
+        audibleTestActive={false}
+        onToggleAudibleTest={vi.fn()}
+        onClose={vi.fn()}
+        onRefresh={vi.fn().mockResolvedValue(null)}
+      />
+    );
+
+    const checkbox = screen.getByLabelText(/Start with Windows/i) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    await user.click(checkbox);
+    // Preview mode returns ok: false, so checkbox must roll back to unchecked
+    expect(checkbox.checked).toBe(false);
+  });
 });

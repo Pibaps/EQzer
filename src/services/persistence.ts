@@ -259,8 +259,7 @@ function migrateFromV1(rawV1: Record<string, unknown>): PersistedState {
       : typeof rawV1.activePresetId === 'string'
         ? rawV1.activePresetId
         : defaults.slotA.presetId;
-  const presetIdB =
-    typeof rawV1.presetIdB === 'string' ? rawV1.presetIdB : defaults.slotB.presetId;
+  const presetIdB = typeof rawV1.presetIdB === 'string' ? rawV1.presetIdB : defaults.slotB.presetId;
 
   const customPresets = Array.isArray(rawV1.customPresets)
     ? rawV1.customPresets
@@ -316,7 +315,9 @@ export function loadState(): PersistedState {
     const presetsRaw = localStorage.getItem(PRESETS_STORAGE_KEY);
 
     if (sessionRaw) {
-      const parsedEnv = JSON.parse(sessionRaw) as Partial<VersionedEnvelope<Partial<PersistedSession>>>;
+      const parsedEnv = JSON.parse(sessionRaw) as Partial<
+        VersionedEnvelope<Partial<PersistedSession>>
+      >;
       if (parsedEnv && parsedEnv.version === CURRENT_SCHEMA_VERSION && parsedEnv.data) {
         const d = parsedEnv.data;
         let customPresets: EqPreset[] = [];

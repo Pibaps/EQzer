@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, RotateCcw, Save, SlidersHorizontal, Volume2 } from 'lucide-react';
+import { BUILT_IN_PRESETS } from './data/presets';
+import { computeAutoPreampDb } from './audio/dsp';
 import { useEqStore } from './store/useEqStore';
 import { useApoSync } from './hooks/useApoSync';
 import { useAudition } from './hooks/useAudition';
@@ -56,16 +58,33 @@ export function App() {
   const currentSlot = activeSlot === 'A' ? slotA : slotB;
 
   const effectivePreampDb = useMemo(
-    () => useEqStore.getState().getEffectivePreampDb(currentSlot),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentSlot, safetyMarginDb, sampleRate]
+    () =>
+      currentSlot.autoPreamp
+        ? computeAutoPreampDb(currentSlot.bands, safetyMarginDb, sampleRate)
+        : currentSlot.manualPreamp,
+    [
+      currentSlot.autoPreamp,
+      currentSlot.bands,
+      currentSlot.manualPreamp,
+      safetyMarginDb,
+      sampleRate,
+    ]
   );
 
-  const activePreset = useMemo(() => {
-    const all = useEqStore.getState().getAllPresets();
-    return all.find((p) => p.id === currentSlot.presetId) ?? null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSlot.presetId, customPresets]);
+  const allPresets = useMemo(() => [...customPresets, ...BUILT_IN_PRESETS], [customPresets]);
+
+  const activePreset = useMemo(
+    () => allPresets.find((p) => p.id === currentSlot.presetId) ?? null,
+    [allPresets, currentSlot.presetId]
+  );
+
+  const basePresetExists = useMemo(
+    () =>
+      Boolean(
+        currentSlot.basePresetId && allPresets.some((p) => p.id === currentSlot.basePresetId)
+      ),
+    [allPresets, currentSlot.basePresetId]
+  );
 
   const selectedBandIndex = useMemo(() => {
     const idx = currentSlot.bands.findIndex((b) => b.id === selectedBandId);
@@ -130,11 +149,7 @@ export function App() {
   });
 
   const handleBandUpdate = useCallback(
-    (
-      bandId: string,
-      patch: Parameters<typeof updateBand>[1],
-      recordHistory = false
-    ) => {
+    (bandId: string, patch: Parameters<typeof updateBand>[1], recordHistory = false) => {
       // If audible test was active, exit test mode cleanly AND still apply the user's edit
       if (apo.audibleTestActive) {
         apo.setAudibleTestActive(false);
@@ -220,7 +235,7 @@ export function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {currentSlot.isDirty && currentSlot.basePresetId && (
+                {currentSlot.isDirty && basePresetExists && (
                   <button
                     type="button"
                     onClick={() => {
@@ -334,6 +349,7 @@ export function App() {
               fileState={audition.fileState}
               bypassWebAudioEq={apo.apoActiveForWindows}
               engineRef={audition.engineRef}
+              onBeginDrag={pushUndoSnapshot}
               onToggleAutoPreamp={setAutoPreamp}
               onChangeManualPreamp={setManualPreamp}
               onChangeBalance={setChannelBalanceDb}

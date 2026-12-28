@@ -35,7 +35,17 @@ export const useToastStore = create<ToastStore>((set) => ({
       actionLabel: options?.actionLabel,
       onAction: options?.onAction,
     };
-    set((s) => ({ toasts: [...s.toasts.slice(-2), item] }));
+    set((s) => {
+      const evicted = s.toasts.slice(0, Math.max(0, s.toasts.length - 2));
+      for (const old of evicted) {
+        const oldTimer = timers.get(old.id);
+        if (oldTimer) {
+          clearTimeout(oldTimer);
+          timers.delete(old.id);
+        }
+      }
+      return { toasts: [...s.toasts.slice(-2), item] };
+    });
     const duration = options?.durationMs ?? (options?.actionLabel ? 5500 : 2800);
     const timer = setTimeout(() => {
       timers.delete(id);

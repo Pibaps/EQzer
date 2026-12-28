@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Activity,
   AudioLines,
@@ -24,6 +24,7 @@ interface SignalGeneratorBarProps {
   fileState: FilePlaybackState;
   bypassWebAudioEq: boolean;
   engineRef: React.RefObject<AuditionEngine | null>;
+  onBeginDrag?: () => void;
   onToggleAutoPreamp: (enabled: boolean) => void;
   onChangeManualPreamp: (db: number) => void;
   onChangeBalance: (db: number) => void;
@@ -54,6 +55,7 @@ export const SignalGeneratorBar: React.FC<SignalGeneratorBarProps> = React.memo(
     fileState,
     bypassWebAudioEq,
     engineRef,
+    onBeginDrag,
     onToggleAutoPreamp,
     onChangeManualPreamp,
     onChangeBalance,
@@ -66,26 +68,32 @@ export const SignalGeneratorBar: React.FC<SignalGeneratorBarProps> = React.memo(
     onChangeSineFreq,
   }) => {
     const fileInputRef = useRef<HTMLInputElement | null>(null);
-    const [vuDb, setVuDb] = useState(-96);
+    const vuFillRef = useRef<HTMLDivElement | null>(null);
 
+    // Zero-rerender 60fps VU meter updated directly via DOM ref, paused when hidden in tray
     useEffect(() => {
+      const fillEl = vuFillRef.current;
       if (mode === 'off') {
-        setVuDb(-96);
+        if (fillEl) {
+          fillEl.style.width = '0%';
+          fillEl.style.backgroundColor = 'var(--accent-spruce)';
+        }
         return;
       }
       let raf = 0;
       const tick = () => {
-        if (engineRef.current) {
-          setVuDb(engineRef.current.getPeakLevelDb());
+        if (!document.hidden && engineRef.current && vuFillRef.current) {
+          const vuDb = engineRef.current.getPeakLevelDb();
+          const vuPct = Math.max(0, Math.min(100, ((vuDb + 60) / 60) * 100));
+          vuFillRef.current.style.width = `${vuPct.toFixed(1)}%`;
+          vuFillRef.current.style.backgroundColor =
+            vuDb > -0.5 ? 'var(--status-danger)' : 'var(--accent-spruce)';
         }
         raf = requestAnimationFrame(tick);
       };
       raf = requestAnimationFrame(tick);
       return () => cancelAnimationFrame(raf);
     }, [mode, engineRef]);
-
-    const vuPct = Math.max(0, Math.min(100, ((vuDb + 60) / 60) * 100));
-    const vuClip = vuDb > -0.5;
 
     return (
       <div className="panel-plate flex shrink-0 flex-col gap-1.5 rounded-lg px-2.5 py-1.5">
@@ -114,6 +122,7 @@ export const SignalGeneratorBar: React.FC<SignalGeneratorBarProps> = React.memo(
               max={PREAMP_MAX_DB}
               step={0.5}
               value={effectivePreampDb}
+              onPointerDown={() => onBeginDrag?.()}
               onChange={(e) => onChangeManualPreamp(parseFloat(e.target.value))}
               className="eq-range w-28"
             />
@@ -138,8 +147,12 @@ export const SignalGeneratorBar: React.FC<SignalGeneratorBarProps> = React.memo(
               max={6}
               step={0.5}
               value={channelBalanceDb}
+              onPointerDown={() => onBeginDrag?.()}
               onChange={(e) => onChangeBalance(parseFloat(e.target.value))}
-              onDoubleClick={() => onChangeBalance(0)}
+              onDoubleClick={() => {
+                onBeginDrag?.();
+                onChangeBalance(0);
+              }}
               className="eq-range w-20"
             />
             <span className="w-12 font-mono-num text-[11px] text-ink-secondary">
@@ -324,10 +337,9 @@ export const SignalGeneratorBar: React.FC<SignalGeneratorBarProps> = React.memo(
             >
               <div className="h-2 w-14 overflow-hidden rounded-full bg-well border border-hairline">
                 <div
-                  className={`h-full transition-[width] duration-75 ${
-                    vuClip ? 'bg-[var(--status-danger)]' : 'bg-spruce'
-                  }`}
-                  style={{ width: `${vuPct}%` }}
+                  ref={vuFillRef}
+                  className="h-full transition-[width] duration-75"
+                  style={{ width: '0%', backgroundColor: 'var(--accent-spruce)' }}
                 />
               </div>
             </div>

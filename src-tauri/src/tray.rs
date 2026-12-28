@@ -30,7 +30,17 @@ pub fn restore_main_window(app: &AppHandle) {
 pub fn update_tray_tooltip(app: &AppHandle, enabled: bool, preset_name: &str) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let state_label = if enabled { "ON" } else { "BYPASSED" };
-        let tooltip = format!("EQzer ({state_label}) — {preset_name}");
+        let clean_name: String = preset_name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect();
+        let display_name = if clean_name.trim().is_empty() {
+            "Custom"
+        } else {
+            clean_name.trim()
+        };
+        let tooltip = format!("EQzer ({state_label}) — {display_name}");
         let _ = tray.set_tooltip(Some(&tooltip));
     }
 }
@@ -40,18 +50,19 @@ pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let toggle_item = MenuItem::with_id(app, "toggle-eq", "Toggle Master EQ", true, None::<&str>)?;
     let slot_a_item = MenuItem::with_id(app, "slot-a", "Switch to Slot A", true, None::<&str>)?;
     let slot_b_item = MenuItem::with_id(app, "slot-b", "Switch to Slot B", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit EQzer", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
             &open_item,
-            &sep,
+            &sep1,
             &toggle_item,
             &slot_a_item,
             &slot_b_item,
-            &sep,
+            &sep2,
             &quit_item,
         ],
     )?;

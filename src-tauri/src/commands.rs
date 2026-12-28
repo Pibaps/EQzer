@@ -18,6 +18,16 @@ use crate::windows::{audio_devices, elevation, registry};
 
 const ALLOWED_URL_HOSTS: &[&str] = &["github.com", "sourceforge.net", "autoeq.app", "squig.link"];
 
+fn sanitize_label(raw: &str) -> String {
+    let clean: String = raw.chars().filter(|c| !c.is_control()).take(80).collect();
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        "Custom".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub fn validate_external_url(raw: &str) -> Result<Url, AppError> {
     let parsed =
         Url::parse(raw).map_err(|e| AppError::InvalidUrl(format!("Malformed URL: {e}")))?;
@@ -26,7 +36,21 @@ pub fn validate_external_url(raw: &str) -> Result<Url, AppError> {
             "Only https:// URLs are permitted.".to_string(),
         ));
     }
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(AppError::InvalidUrl(
+            "Credentials/userinfo are not permitted in external URLs.".to_string(),
+        ));
+    }
+    if parsed.port().is_some() {
+        return Err(AppError::InvalidUrl(
+            "Non-standard ports are not permitted in external URLs.".to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     let allowed = ALLOWED_URL_HOSTS
         .iter()
         .any(|h| host == *h || host.ends_with(&format!(".{h}")));
@@ -189,24 +213,29 @@ pub async fn apply_apo_config(
     preset_name: String,
 ) -> Result<ActionResult, AppError> {
     validate_eqzer_config(&config_content)?;
-    update_tray_tooltip(&app, enabled, &preset_name);
+    let safe_preset_name = sanitize_label(&preset_name);
+    let safe_preset_for_log = safe_preset_name.clone();
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<ActionResult, AppError> {
         let cfg_dir = require_config_dir()?;
         let eqzer_path = cfg_dir.join("eqzer.txt");
         atomic_write_file(&eqzer_path, &config_content)?;
         log::info!(
-            "Synced eqzer.txt (enabled={enabled}, preset={preset_name}, bytes={})",
+            "Synced eqzer.txt (enabled={enabled}, preset={safe_preset_for_log}, bytes={})",
             config_content.len()
         );
         Ok(ActionResult::ok(if enabled {
-            format!("Synced ({preset_name})")
+            format!("Synced ({safe_preset_for_log})")
         } else {
             "Bypassed (OFF)".to_string()
         }))
     })
     .await
-    .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+    .map_err(|e| AppError::Internal(format!("Task join error: {e}")))??;
+
+    // Update tray tooltip only after eqzer.txt write succeeded
+    update_tray_tooltip(&app, enabled, &safe_preset_name);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -371,6 +400,14 @@ pub fn set_close_to_tray(enabled: bool, state: State<'_, TrayState>) -> ActionRe
 }
 
 #[tauri::command]
+pub fn get_autostart(app: AppHandle) -> Result<bool, AppError> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| AppError::Internal(format!("Autostart query failed: {e}")))
+}
+
+#[tauri::command]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<ActionResult, AppError> {
     use tauri_plugin_autostart::ManagerExt;
     let mgr = app.autolaunch();
@@ -419,5 +456,15 @@ mod tests {
         assert!(validate_external_url("http://github.com/Pibaps/EQzer").is_err());
         assert!(validate_external_url("https://evil.example.com/payload").is_err());
         assert!(validate_external_url("file:///C:/Windows/System32/cmd.exe").is_err());
+        assert!(validate_external_url("https://evil:pass@github.com/Pibaps/EQzer").is_err());
+        assert!(validate_external_url("https://github.com:8443/Pibaps/EQzer").is_err());
+        assert!(validate_external_url("https://evilgithub.com/Pibaps/EQzer").is_err());
+    }
+
+    #[test]
+    fn sanitizes_preset_labels_for_logs_and_tooltips() {
+        assert_eq!(sanitize_label("Studio\r\nInjected"), "StudioInjected");
+        assert_eq!(sanitize_label("   "), "Custom");
+        assert_eq!(sanitize_label(&"A".repeat(120)).len(), 80);
     }
 }

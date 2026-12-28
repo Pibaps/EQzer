@@ -56,7 +56,10 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
 
       const focusables = Array.from(
         containerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      ).filter((el) => el.offsetParent !== null);
+      ).filter((el) => {
+        const style = window.getComputedStyle(el);
+        return style.display !== 'none' && style.visibility !== 'hidden';
+      });
 
       if (focusables.length === 0) {
         e.preventDefault();
@@ -65,11 +68,17 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       if (e.shiftKey) {
-        if (document.activeElement === first || !containerRef.current.contains(document.activeElement)) {
+        if (
+          document.activeElement === first ||
+          !containerRef.current.contains(document.activeElement)
+        ) {
           e.preventDefault();
           last.focus();
         }
-      } else if (document.activeElement === last || !containerRef.current.contains(document.activeElement)) {
+      } else if (
+        document.activeElement === last ||
+        !containerRef.current.contains(document.activeElement)
+      ) {
         e.preventDefault();
         first.focus();
       }

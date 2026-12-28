@@ -46,7 +46,9 @@ export interface MultiDeviceApoOptions {
 }
 
 function sanitizeSingleLine(value: string): string {
-  return value.replace(/[\r\n]+/g, ' ').trim();
+  // Strip CR/LF, control chars, and backticks (Equalizer APO inline expression delimiter)
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\r\n\u0000-\u001F\u007F`]+/g, ' ').trim();
 }
 
 function formatRounded(value: number, decimals: number): string {
@@ -181,11 +183,25 @@ export function generateApoConfig(options: GenerateApoOptions): string {
 
 /**
  * Generates a multi-device Equalizer APO configuration with simultaneous per-device blocks.
+ * Deduplicates any pinned profile matching the primary target selector to prevent double-EQ.
  */
 export function generateMultiDeviceApoConfig(options: MultiDeviceApoOptions): string {
-  const extra = (options.extraDeviceProfiles ?? []).filter(
-    (p) => p.enabled && p.deviceSelector && p.deviceSelector.toLowerCase() !== 'all'
+  const primarySelectorNorm = sanitizeSingleLine(
+    options.primary.deviceSelector ?? 'all'
+  ).toLowerCase();
+  const seenSelectors = new Set<string>(
+    primarySelectorNorm && primarySelectorNorm !== 'all' ? [primarySelectorNorm] : []
   );
+
+  const extra: DeviceEqProfile[] = [];
+  for (const profile of options.extraDeviceProfiles ?? []) {
+    if (!profile.enabled) continue;
+    const norm = sanitizeSingleLine(profile.deviceSelector).toLowerCase();
+    if (!norm || norm === 'all' || seenSelectors.has(norm)) continue;
+    seenSelectors.add(norm);
+    extra.push(profile);
+  }
+
   if (!options.masterEnabled || extra.length === 0) {
     return generateApoConfig({
       ...options.primary,
@@ -195,7 +211,8 @@ export function generateMultiDeviceApoConfig(options: MultiDeviceApoOptions): st
     });
   }
 
-  const safePresetName = sanitizeSingleLine(options.primary.presetName ?? 'Multi-Device') || 'Multi-Device';
+  const safePresetName =
+    sanitizeSingleLine(options.primary.presetName ?? 'Multi-Device') || 'Multi-Device';
   const lines: string[] = [
     '# ============================================================',
     '# EQzer — Windows 11 Multi-Device Equalizer Configuration',
@@ -239,6 +256,7 @@ export function generateMultiDeviceApoConfig(options: MultiDeviceApoOptions): st
 export interface ParsedApoConfig {
   preampDb: number;
   hasPreamp: boolean;
+  channelBalanceDb?: number;
   bands: EqBand[];
   deviceSelector?: string;
   warnings: string[];
@@ -366,6 +384,7 @@ export function parseApoConfig(rawText: string): ParsedApoConfig {
 
   let preampDb = 0;
   let hasPreamp = false;
+  let channelBalanceDb: number | undefined;
   let deviceSelector: string | undefined;
   let activeChannel: ChannelTarget = 'all';
   const bands: EqBand[] = [];
@@ -397,8 +416,17 @@ export function parseApoConfig(rawText: string): ParsedApoConfig {
 
     const preampMatch = trimmed.match(/^Preamp:\s*([+-]?\d+(?:[.,]\d+)?)\s*dB/i);
     if (preampMatch) {
-      preampDb = clamp(parseLocaleFloat(preampMatch[1]), PREAMP_MIN_DB, PREAMP_MAX_DB);
-      hasPreamp = true;
+      const parsedVal = parseLocaleFloat(preampMatch[1]);
+      if (activeChannel === 'all') {
+        preampDb = clamp(parsedVal, PREAMP_MIN_DB, PREAMP_MAX_DB);
+        hasPreamp = true;
+      } else if (activeChannel === 'R' && parsedVal < 0) {
+        // Right channel attenuated -> balance shifted toward Left (negative)
+        channelBalanceDb = clamp(parsedVal, -6, 0);
+      } else if (activeChannel === 'L' && parsedVal < 0) {
+        // Left channel attenuated -> balance shifted toward Right (positive)
+        channelBalanceDb = clamp(-parsedVal, 0, 6);
+      }
       continue;
     }
 
@@ -424,9 +452,8 @@ export function parseApoConfig(rawText: string): ParsedApoConfig {
         }
       }
       if (parsedPairs.length > 0) {
-        // Downsample evenly if GraphicEQ has more points than MAX_BANDS
-        const step = parsedPairs.length > MAX_BANDS ? parsedPairs.length / MAX_BANDS : 1;
-        if (step > 1) {
+        // Downsample evenly while preserving both low and high frequency endpoints
+        if (parsedPairs.length > MAX_BANDS) {
           warnings.push(
             `GraphicEQ profile (${parsedPairs.length} points) resampled to ${MAX_BANDS} parametric bands.`
           );
@@ -434,7 +461,11 @@ export function parseApoConfig(rawText: string): ParsedApoConfig {
         const count = Math.min(parsedPairs.length, MAX_BANDS);
         for (let i = 0; i < count; i++) {
           if (bands.length >= MAX_BANDS) break;
-          const pt = parsedPairs[Math.min(parsedPairs.length - 1, Math.floor(i * step))];
+          const idx =
+            count > 1 && parsedPairs.length > count
+              ? Math.round((i * (parsedPairs.length - 1)) / (count - 1))
+              : i;
+          const pt = parsedPairs[Math.min(parsedPairs.length - 1, idx)];
           bands.push({
             id: `band-${bands.length}`,
             freq: pt.freq,
@@ -528,5 +559,5 @@ export function parseApoConfig(rawText: string): ParsedApoConfig {
     warnings.push(`Line ${lineIndex + 1}: unsupported directive "${directive}" ignored.`);
   }
 
-  return { preampDb, hasPreamp, bands, deviceSelector, warnings };
+  return { preampDb, hasPreamp, channelBalanceDb, bands, deviceSelector, warnings };
 }

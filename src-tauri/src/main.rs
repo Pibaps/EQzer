@@ -55,6 +55,7 @@ fn main() {
             commands::open_sound_settings,
             commands::open_url,
             commands::set_close_to_tray,
+            commands::get_autostart,
             commands::set_autostart,
             commands::get_foreground_process,
             commands::export_diagnostic_logs,

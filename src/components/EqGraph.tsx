@@ -19,6 +19,7 @@ import {
   formatFreq,
   freqToX,
   gainToY,
+  hasStereoSplitBands,
   xToFreq,
   yToGain,
 } from '../audio/dsp';
@@ -39,7 +40,8 @@ interface EqGraphProps {
   onBeginDrag: () => void;
   onUpdateBand: (
     bandId: string,
-    patch: Partial<Pick<EqBand, 'freq' | 'gain' | 'q'>>
+    patch: Partial<Pick<EqBand, 'freq' | 'gain' | 'q'>>,
+    recordHistory?: boolean
   ) => void;
   onAddBand: (freq: number, gain: number) => void;
   onRemoveBand: (bandId: string) => void;
@@ -104,7 +106,7 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
     const plotH = Math.max(80, size.height - PAD.top - PAD.bottom);
     const zeroY = PAD.top + gainToY(0, plotH, scaleDb);
 
-    // Live RTA FFT spectrum animation when AuditionEngine is playing
+    // Live RTA FFT spectrum animation when AuditionEngine is playing (paused when window hidden in tray)
     useEffect(() => {
       if (!isAuditionPlaying) {
         if (rtaPathRef.current) rtaPathRef.current.setAttribute('d', '');
@@ -112,29 +114,37 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
       }
       let frameId = 0;
       const tick = () => {
-        const engine = auditionEngineRef.current;
-        const pathEl = rtaPathRef.current;
-        if (engine && pathEl) {
-          const data = engine.getFrequencyData();
-          if (data) {
-            const { bins, sampleRate: sr } = data;
-            const binHz = sr / (bins.length * 2);
-            const parts: string[] = [];
-            const numPts = 72;
-            for (let i = 0; i < numPts; i++) {
-              const t = i / (numPts - 1);
-              const f = Math.pow(10, Math.log10(MIN_FREQ) + t * (Math.log10(MAX_FREQ) - Math.log10(MIN_FREQ)));
-              const binIdx = clamp(Math.round(f / binHz), 0, bins.length - 1);
-              const db = clamp(bins[binIdx] ?? -100, -100, 0);
-              const norm = (db + 100) / 100; // 0..1
-              const x = PAD.left + freqToX(f, plotW);
-              const y = PAD.top + plotH - norm * plotH;
-              parts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+        if (!document.hidden) {
+          const engine = auditionEngineRef.current;
+          const pathEl = rtaPathRef.current;
+          if (engine && pathEl) {
+            const data = engine.getFrequencyData();
+            if (data) {
+              const { bins, sampleRate: sr } = data;
+              const binHz = sr / (bins.length * 2);
+              const parts: string[] = [];
+              const numPts = 72;
+              for (let i = 0; i < numPts; i++) {
+                const t = i / (numPts - 1);
+                const f = Math.pow(
+                  10,
+                  Math.log10(MIN_FREQ) + t * (Math.log10(MAX_FREQ) - Math.log10(MIN_FREQ))
+                );
+                const binIdx = clamp(Math.round(f / binHz), 0, bins.length - 1);
+                const db = clamp(bins[binIdx] ?? -100, -100, 0);
+                const norm = (db + 100) / 100; // 0..1
+                const x = PAD.left + freqToX(f, plotW);
+                const y = PAD.top + plotH - norm * plotH;
+                parts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+              }
+              const bottomY = (PAD.top + plotH).toFixed(1);
+              const leftX = PAD.left.toFixed(1);
+              const rightX = (PAD.left + plotW).toFixed(1);
+              pathEl.setAttribute(
+                'd',
+                `${parts.join(' ')} L${rightX},${bottomY} L${leftX},${bottomY} Z`
+              );
             }
-            const bottomY = (PAD.top + plotH).toFixed(1);
-            const leftX = PAD.left.toFixed(1);
-            const rightX = (PAD.left + plotW).toFixed(1);
-            pathEl.setAttribute('d', `${parts.join(' ')} L${rightX},${bottomY} L${leftX},${bottomY} Z`);
           }
         }
         frameId = requestAnimationFrame(tick);
@@ -143,14 +153,21 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
       return () => cancelAnimationFrame(frameId);
     }, [isAuditionPlaying, auditionEngineRef, plotW, plotH]);
 
+    const stereoSplit = useMemo(() => hasStereoSplitBands(bands), [bands]);
+
     const curvePoints = useMemo(
-      () => computeCurvePoints(bands, 200, sampleRate),
-      [bands, sampleRate]
+      () => computeCurvePoints(bands, 200, sampleRate, stereoSplit ? 'L' : undefined),
+      [bands, sampleRate, stereoSplit]
     );
 
-    const { compositePath, areaPath, postPreampPath } = useMemo(() => {
+    const rightCurvePoints = useMemo(
+      () => (stereoSplit ? computeCurvePoints(bands, 200, sampleRate, 'R') : null),
+      [bands, sampleRate, stereoSplit]
+    );
+
+    const { compositePath, areaPath, postPreampPath, rightCompositePath } = useMemo(() => {
       if (curvePoints.length === 0) {
-        return { compositePath: '', areaPath: '', postPreampPath: '' };
+        return { compositePath: '', areaPath: '', postPreampPath: '', rightCompositePath: '' };
       }
       const pts = curvePoints.map((pt) => {
         const x = PAD.left + freqToX(pt.freq, plotW);
@@ -164,14 +181,38 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
 
       const postPts = curvePoints.map((pt) => {
         const x = PAD.left + freqToX(pt.freq, plotW);
-        const y =
-          PAD.top +
-          gainToY(masterEnabled ? pt.db + effectivePreampDb : 0, plotH, scaleDb);
+        const y = PAD.top + gainToY(masterEnabled ? pt.db + effectivePreampDb : 0, plotH, scaleDb);
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       });
       const postLine = postPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p}`).join(' ');
-      return { compositePath: line, areaPath: area, postPreampPath: postLine };
-    }, [curvePoints, masterEnabled, effectivePreampDb, plotW, plotH, scaleDb, zeroY]);
+
+      let rightLine = '';
+      if (rightCurvePoints && rightCurvePoints.length > 0) {
+        rightLine = rightCurvePoints
+          .map((pt, idx) => {
+            const x = PAD.left + freqToX(pt.freq, plotW);
+            const y = PAD.top + gainToY(masterEnabled ? pt.db : 0, plotH, scaleDb);
+            return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(' ');
+      }
+
+      return {
+        compositePath: line,
+        areaPath: area,
+        postPreampPath: postLine,
+        rightCompositePath: rightLine,
+      };
+    }, [
+      curvePoints,
+      rightCurvePoints,
+      masterEnabled,
+      effectivePreampDb,
+      plotW,
+      plotH,
+      scaleDb,
+      zeroY,
+    ]);
 
     // Individual translucent curve for hovered or selected band
     const focusBand = useMemo(() => {
@@ -202,6 +243,19 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
 
     const gridDbs = useMemo(() => getGridDbs(scaleDb), [scaleDb]);
 
+    const flushPendingDrag = useCallback(() => {
+      const pending = pendingDragRef.current;
+      pendingDragRef.current = null;
+      if (!pending) return;
+      const band = bands.find((b) => b.id === pending.bandId);
+      const usesGain = band ? FILTER_TYPE_META[band.type].usesGain : true;
+      onUpdateBand(
+        pending.bandId,
+        usesGain ? { freq: pending.freq, gain: pending.gain } : { freq: pending.freq },
+        false
+      );
+    }, [bands, onUpdateBand]);
+
     const handlePointerMove = useCallback(
       (e: React.PointerEvent<SVGSVGElement>) => {
         if (!draggingId || !dragRectRef.current) return;
@@ -230,28 +284,22 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
         if (rafRef.current === null) {
           rafRef.current = requestAnimationFrame(() => {
             rafRef.current = null;
-            const pending = pendingDragRef.current;
-            if (!pending) return;
-            const band = bands.find((b) => b.id === pending.bandId);
-            const usesGain = band ? FILTER_TYPE_META[band.type].usesGain : true;
-            onUpdateBand(
-              pending.bandId,
-              usesGain ? { freq: pending.freq, gain: pending.gain } : { freq: pending.freq }
-            );
+            flushPendingDrag();
           });
         }
       },
-      [draggingId, plotW, plotH, scaleDb, bands, onUpdateBand]
+      [draggingId, plotW, plotH, scaleDb, flushPendingDrag]
     );
 
     const endDrag = useCallback(() => {
-      setDraggingId(null);
-      dragRectRef.current = null;
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-    }, []);
+      flushPendingDrag();
+      setDraggingId(null);
+      dragRectRef.current = null;
+    }, [flushPendingDrag]);
 
     const handleCanvasDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
       if ((e.target as Element).closest('[data-band-node="true"]')) return;
@@ -270,33 +318,34 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
       e.stopPropagation();
       const delta = e.deltaY < 0 ? 1.12 : 0.89;
       const nextQ = clamp(Math.round(band.q * delta * 100) / 100, MIN_Q, MAX_Q);
-      onUpdateBand(band.id, { q: nextQ });
+      onUpdateBand(band.id, { q: nextQ }, false);
     };
 
     const handleNodeKeyDown = (e: React.KeyboardEvent<SVGGElement>, band: EqBand) => {
       const gainStep = e.shiftKey ? 0.1 : 0.5;
       const freqFactor = e.shiftKey ? 1.01 : 1.05;
-      if (e.key === 'ArrowUp') {
+      const usesGain = FILTER_TYPE_META[band.type].usesGain;
+      if (e.key === 'ArrowUp' && usesGain) {
         e.preventDefault();
-        onUpdateBand(band.id, { gain: band.gain + gainStep });
-      } else if (e.key === 'ArrowDown') {
+        onUpdateBand(band.id, { gain: band.gain + gainStep }, true);
+      } else if (e.key === 'ArrowDown' && usesGain) {
         e.preventDefault();
-        onUpdateBand(band.id, { gain: band.gain - gainStep });
+        onUpdateBand(band.id, { gain: band.gain - gainStep }, true);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        onUpdateBand(band.id, { freq: band.freq * freqFactor });
+        onUpdateBand(band.id, { freq: band.freq * freqFactor }, true);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        onUpdateBand(band.id, { freq: band.freq / freqFactor });
+        onUpdateBand(band.id, { freq: band.freq / freqFactor }, true);
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
-        onUpdateBand(band.id, { q: band.q * 1.1 });
+        onUpdateBand(band.id, { q: band.q * 1.1 }, true);
       } else if (e.key === '-') {
         e.preventDefault();
-        onUpdateBand(band.id, { q: band.q / 1.1 });
-      } else if (e.key === '0') {
+        onUpdateBand(band.id, { q: band.q / 1.1 }, true);
+      } else if (e.key === '0' && usesGain) {
         e.preventDefault();
-        onUpdateBand(band.id, { gain: 0 });
+        onUpdateBand(band.id, { gain: 0 }, true);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         if (bands.length > 1) onRemoveBand(band.id);
@@ -304,13 +353,18 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
     };
 
     return (
-      <section className="flex min-h-0 flex-1 flex-col gap-1 overflow-hidden" aria-label="Parametric frequency response graph">
+      <section
+        className="flex min-h-0 flex-1 flex-col gap-1 overflow-hidden"
+        aria-label="Parametric frequency response graph"
+      >
         {/* Compact Graph Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2 text-xs">
             <span className="engraved-label">Frequency Response</span>
             <span className="font-mono-num text-[11px] text-ink-muted">
-              {(sampleRate / 1000).toFixed(sampleRate % 1000 === 0 ? 0 : 1)} kHz · {bands.length} bands
+              {(sampleRate / 1000).toFixed(sampleRate % 1000 === 0 ? 0 : 1)} kHz · {bands.length}{' '}
+              bands
+              {stereoSplit ? ' · L/R Split' : ''}
             </span>
             {clipping.isClipping && (
               <span
@@ -400,6 +454,7 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
             {/* Vertical frequency grid */}
             {GRID_FREQS.map((freq) => {
               const x = PAD.left + freqToX(freq, plotW);
+              const showLabel = !(freq === 20000 && plotW < 680);
               return (
                 <g key={freq}>
                   <line
@@ -411,16 +466,18 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
                     strokeOpacity={freq === 1000 ? 0.25 : 0.12}
                     strokeWidth={1}
                   />
-                  <text
-                    x={x}
-                    y={size.height - 8}
-                    textAnchor="middle"
-                    fill="#95ab9e"
-                    fontSize={11}
-                    className="font-mono-num"
-                  >
-                    {formatFreq(freq)}
-                  </text>
+                  {showLabel && (
+                    <text
+                      x={x}
+                      y={size.height - 8}
+                      textAnchor="middle"
+                      fill="#95ab9e"
+                      fontSize={11}
+                      className="font-mono-num"
+                    >
+                      {formatFreq(freq)}
+                    </text>
+                  )}
                 </g>
               );
             })}
@@ -481,13 +538,9 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
               />
             )}
 
-            {/* Composite EQ curve fill & stroke */}
+            {/* Composite EQ curve fill & stroke (Left channel when L/R split active) */}
             {areaPath && (
-              <path
-                d={areaPath}
-                fill="url(#eqCurveFill)"
-                opacity={masterEnabled ? 1 : 0.25}
-              />
+              <path d={areaPath} fill="url(#eqCurveFill)" opacity={masterEnabled ? 1 : 0.25} />
             )}
             {compositePath && (
               <path
@@ -495,6 +548,19 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
                 fill="none"
                 stroke={masterEnabled ? '#6be5a6' : '#6c7c73'}
                 strokeWidth={2.2}
+                strokeLinejoin="round"
+              />
+            )}
+
+            {/* Right channel curve when L/R split bands are active */}
+            {rightCompositePath && (
+              <path
+                d={rightCompositePath}
+                fill="none"
+                stroke={masterEnabled ? '#f0a854' : '#6c7c73'}
+                strokeOpacity={0.85}
+                strokeWidth={1.8}
+                strokeDasharray="5 3"
                 strokeLinejoin="round"
               />
             )}
@@ -525,10 +591,10 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
                   role="slider"
                   tabIndex={0}
                   aria-label={`Band ${idx + 1} ${FILTER_TYPE_META[band.type].label} at ${formatFreq(band.freq)} Hz`}
-                  aria-valuemin={Number(-scaleDb)}
-                  aria-valuemax={Number(scaleDb)}
-                  aria-valuenow={band.gain}
-                  aria-valuetext={`${formatFreq(band.freq)} Hz, ${formatDb(band.gain)}, Q ${band.q.toFixed(2)}`}
+                  aria-valuemin={usesGain ? Number(-scaleDb) : MIN_FREQ}
+                  aria-valuemax={usesGain ? Number(scaleDb) : MAX_FREQ}
+                  aria-valuenow={usesGain ? band.gain : band.freq}
+                  aria-valuetext={`${formatFreq(band.freq)} Hz, ${usesGain ? formatDb(band.gain) : FILTER_TYPE_META[band.type].label}, Q ${band.q.toFixed(2)}`}
                   style={{ cursor: 'move' }}
                   onPointerEnter={() => setHoveredId(band.id)}
                   onPointerLeave={() => setHoveredId((prev) => (prev === band.id ? null : prev))}
@@ -542,7 +608,7 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
-                    if (usesGain) onUpdateBand(band.id, { gain: 0 });
+                    if (usesGain) onUpdateBand(band.id, { gain: 0 }, true);
                   }}
                   onWheel={(e) => handleNodeWheel(e, band)}
                   onKeyDown={(e) => handleNodeKeyDown(e, band)}
@@ -567,7 +633,9 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
                     strokeWidth={2}
                   />
                   {active && (
-                    <g transform={`translate(${clamp(x, PAD.left + 68, size.width - 78)}, ${Math.max(PAD.top + 16, y - 16)})`}>
+                    <g
+                      transform={`translate(${clamp(x, PAD.left + 68, size.width - 78)}, ${Math.max(PAD.top + 16, y - 16)})`}
+                    >
                       <rect
                         x={-66}
                         y={-14}
@@ -588,7 +656,8 @@ export const EqGraph: React.FC<EqGraphProps> = React.memo(
                         fontSize={11}
                         className="font-mono-num"
                       >
-                        {formatFreq(band.freq)}Hz {usesGain ? formatDb(band.gain) : band.type} Q{band.q.toFixed(1)}
+                        {formatFreq(band.freq)}Hz {usesGain ? formatDb(band.gain) : band.type} Q
+                        {band.q.toFixed(1)}
                       </text>
                     </g>
                   )}
